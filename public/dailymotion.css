@@ -1,0 +1,103 @@
+/* Dailymotion-specific styles — blue with a yellow highlight. */
+:root {
+  --dm-accent: #ffd84d;
+  --dm-blue: #0b6cff;
+  --grad-dm: linear-gradient(115deg, #fff3b8 0%, #ffd84d 38%, #4c9bff 100%);
+}
+
+.bg-glow--dm {
+  background: #0b6cff;
+  top: -230px;
+  left: -180px;
+  opacity: 0.22;
+  animation-delay: -5s;
+}
+
+.bg-glow--dm-soft {
+  background: #ffd84d;
+  top: -250px;
+  right: -220px;
+  opacity: 0.1;
+  animation-delay: -11s;
+}
+
+.brand-grad,
+.grad {
+  background: var(--grad-dm);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.badge .dot {
+  background: var(--dm-accent);
+  box-shadow: 0 0 12px var(--dm-accent);
+}
+
+.cta {
+  background: linear-gradient(135deg, #ffe27a 0%, #ffd84d 42%, #4c9bff 100%);
+  color: #081020;
+  box-shadow: 0 12px 34px rgba(255, 216, 77, 0.24), 0 4px 22px rgba(11, 108, 255, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.cta:hover:not(:disabled) {
+  filter: brightness(1.05);
+  box-shadow: 0 16px 42px rgba(255, 216, 77, 0.3), 0 5px 28px rgba(11, 108, 255, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.cta.loading .spinner {
+  border-color: rgba(8, 16, 32, 0.24);
+  border-top-color: #081020;
+}
+
+.feature-icon {
+  border-color: rgba(255, 216, 77, 0.26);
+  background: linear-gradient(135deg, rgba(255, 216, 77, 0.16), rgba(11, 108, 255, 0.12));
+  color: var(--dm-accent);
+}
+
+.step-num {
+  border-color: rgba(255, 216, 77, 0.25);
+  background: linear-gradient(135deg, rgba(255, 216, 77, 0.22), rgba(11, 108, 255, 0.14));
+}
+
+.btn.primary {
+  background: linear-gradient(135deg, #ffe27a, #ffd84d 45%, #4c9bff);
+  color: #081020;
+  box-shadow: 0 12px 32px rgba(255, 216, 77, 0.22), 0 4px 20px rgba(11, 108, 255, 0.24);
+}
+
+.btn.primary:hover {
+  box-shadow: 0 16px 40px rgba(255, 216, 77, 0.3), 0 5px 26px rgba(11, 108, 255, 0.32);
+}
+
+.badge.small {
+  border-color: rgba(255, 216, 77, 0.3);
+  background: rgba(255, 216, 77, 0.1);
+  color: #ffe99b;
+}
+
+.eyebrow {
+  color: var(--dm-accent);
+}
+
+.faq details[open] summary::after {
+  color: var(--dm-accent);
+}
+
+.chip:hover {
+  border-color: rgba(255, 216, 77, 0.38);
+  background: rgba(255, 216, 77, 0.08);
+}
+
+.search:focus-within {
+  border-color: rgba(255, 216, 77, 0.5);
+  box-shadow: 0 0 0 4px rgba(255, 216, 77, 0.1), 0 26px 70px rgba(0, 0, 0, 0.5);
+}
+
+:focus-visible {
+  outline: 2px solid rgba(255, 216, 77, 0.8);
+  outline-offset: 2px;
+}

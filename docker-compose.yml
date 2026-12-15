@@ -1,0 +1,81 @@
+services:
+  fastmediadl:
+    build: .
+    image: fastmediadl:latest
+    restart: unless-stopped
+    init: true
+    ports:
+      # BIND_ADDR=127.0.0.1 keeps the app private when a reverse proxy is used.
+      - "${BIND_ADDR:-0.0.0.0}:${APP_PORT:-3000}:3000"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      # Set TRUST_PROXY=1 only when Caddy/Nginx sits in front of the app.
+      # Leave unset to auto-detect Koyeb; set 0 to force it off.
+      TRUST_PROXY: "${TRUST_PROXY:-}"
+      # yt-dlp + ffmpeg configuration.
+      YT_DLP_PATH: "${YT_DLP_PATH:-yt-dlp}"
+      YT_DLP_COOKIES: "${YT_DLP_COOKIES:-}"
+      # Instagram/Threads cookies. The image already bundles filtered
+      # instagram-cookies.txt / threads-cookies.txt; point these at mounted
+      # files to override, and upload more accounts from the panel (stored
+      # in the app-cookies volume below).
+      INSTAGRAM_COOKIES: "${INSTAGRAM_COOKIES:-}"
+      THREADS_COOKIES: "${THREADS_COOKIES:-}"
+      COOKIES_UPLOAD_DIR: "${COOKIES_UPLOAD_DIR:-/app/cookies}"
+      COOKIES_AUTO_UPDATE: "${COOKIES_AUTO_UPDATE:-1}"
+      # OmniDL backend: Pinterest (gallery-dl), then page/CDN scrape, Boxland,
+      # yt-dlp. Instagram/Threads: OmniDL first, then their API systems, then
+      # yt-dlp. The image already installs gallery-dl.
+      OMNIDL_ENABLED: "${OMNIDL_ENABLED:-1}"
+      GALLERY_DL_PATH: "${GALLERY_DL_PATH:-gallery-dl}"
+      GALLERY_DL_ENABLED: "${GALLERY_DL_ENABLED:-1}"
+      GALLERY_DL_TIMEOUT_MS: "${GALLERY_DL_TIMEOUT_MS:-30000}"
+      PINTEREST_PAGE_TIMEOUT_MS: "${PINTEREST_PAGE_TIMEOUT_MS:-15000}"
+      # Boxland (TikTok/Facebook primary, Instagram API stage, Pinterest
+      # fallback): keys stay server-side. Multiple keys/endpoints are
+      # comma-separated and keys are rotated round-robin.
+      BOXLAND_API_KEYS: "${BOXLAND_API_KEYS:-}"
+      BOXLAND_API_BASE_URLS: "${BOXLAND_API_BASE_URLS:-}"
+      BOXLAND_DAILY_LIMIT_PER_KEY: "${BOXLAND_DAILY_LIMIT_PER_KEY:-100}"
+      # Admin panel (/ui): PIN + login; change the defaults in production.
+      # Panel settings persist to admin-settings.json (mount a volume on the
+      # app dir for persistence; otherwise they fall back to tmpfs).
+      ADMIN_PIN: "${ADMIN_PIN:-7869}"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-Umarfarooq}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      ADMIN_SECRET: "${ADMIN_SECRET:-}"
+      ADMIN_SETTINGS_PATH: "${ADMIN_SETTINGS_PATH:-}"
+      # Threads: OmniDL first, then free public API, then yt-dlp fallback.
+      THREADS_API_ENABLED: "${THREADS_API_ENABLED:-true}"
+      THREADS_API_URL: "${THREADS_API_URL:-}"
+      # Optional SEO/public settings.
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
+      CONTACT_EMAIL: "${CONTACT_EMAIL:-}"
+      ADSENSE_CLIENT: "${ADSENSE_CLIENT:-}"
+      GOOGLE_SITE_VERIFICATION: "${GOOGLE_SITE_VERIFICATION:-}"
+    # Persist panel-uploaded cookie accounts across restarts. (The bundled
+    # default cookie files live in the image; admin-settings.json persists
+    # in the container layer unless you set ADMIN_SETTINGS_PATH to a path
+    # on a volume.)
+    volumes:
+      - app-cookies:/app/cookies
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+
+volumes:
+  app-cookies:

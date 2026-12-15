@@ -1,0 +1,135 @@
+/* Instagram-specific styles — purple/pink/orange gradient. */
+:root {
+  --ig-purple: #833ab4;
+  --ig-pink: #e1306c;
+  --ig-orange: #f77737;
+  --grad-instagram: linear-gradient(115deg, #833ab4 0%, #e1306c 48%, #f77737 100%);
+}
+
+.bg-glow--instagram {
+  background: #833ab4;
+  top: -240px;
+  left: -180px;
+  opacity: 0.2;
+  animation-delay: -4s;
+}
+
+.bg-glow--orange {
+  background: #f77737;
+  top: -260px;
+  right: -220px;
+  opacity: 0.16;
+  animation-delay: -9s;
+}
+
+.brand-grad {
+  background: var(--grad-instagram);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.grad {
+  background: var(--grad-instagram);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.badge .dot {
+  background: var(--ig-pink);
+  box-shadow: 0 0 12px var(--ig-pink);
+}
+
+.cta {
+  background: var(--grad-instagram);
+  box-shadow: 0 12px 34px rgba(225, 48, 108, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.cta:hover:not(:disabled) {
+  box-shadow: 0 16px 42px rgba(225, 48, 108, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.cta.loading .spinner {
+  border-top-color: #fff;
+}
+
+.feature-icon {
+  border-color: rgba(225, 48, 108, 0.2);
+  background: linear-gradient(135deg, rgba(131, 58, 180, 0.16), rgba(247, 119, 55, 0.1));
+  color: #ff8aa8;
+}
+
+.step-num {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: linear-gradient(135deg, rgba(131, 58, 180, 0.24), rgba(247, 119, 55, 0.18));
+}
+
+.btn.primary {
+  background: var(--grad-instagram);
+  box-shadow: 0 12px 32px rgba(225, 48, 108, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.btn.primary:hover {
+  box-shadow: 0 16px 40px rgba(225, 48, 108, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.badge.small {
+  border-color: rgba(225, 48, 108, 0.3);
+  background: rgba(225, 48, 108, 0.09);
+  color: #ff9bb4;
+}
+
+.eyebrow {
+  color: #ff9bb4;
+}
+
+.faq details[open] summary::after {
+  color: #ff9bb4;
+}
+
+.chip:hover {
+  border-color: rgba(225, 48, 108, 0.34);
+  background: rgba(225, 48, 108, 0.07);
+}
+
+.search:focus-within {
+  border-color: rgba(225, 48, 108, 0.45);
+  box-shadow: 0 0 0 4px rgba(225, 48, 108, 0.09), 0 26px 70px rgba(0, 0, 0, 0.5);
+}
+
+:focus-visible {
+  outline: 2px solid rgba(225, 48, 108, 0.72);
+  outline-offset: 2px;
+}
+
+/* Carousel video tiles */
+.gallery-item.gallery-video {
+  background: #0a0a10;
+}
+
+.gallery-item.gallery-video video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.gallery-item.gallery-video::before {
+  content: "\25B6";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding-left: 3px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 0.8rem;
+  transform: translate(-50%, -50%);
+  backdrop-filter: blur(4px);
+}

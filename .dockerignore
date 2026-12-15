@@ -1,0 +1,28 @@
+# Keep the build context small and Linux-clean.
+tools/
+test/
+node_modules/
+npm-debug.log*
+*.log
+*.zip
+.git/
+.gitignore
+.gitattributes
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+start.cmd
+install-vps.sh
+# NOTE: instagram-cookies.txt / threads-cookies.txt are intentionally NOT
+# ignored — they are baked into the image so OmniDL works out of the box.
+# Uploaded cookie accounts (cookies/) and saved panel settings are runtime
+# state and must never be baked in:
+cookies/
+admin-settings.json
+.env
+cookies.txt
+README.md
+Dockerfile
+docker-compose.yml
+.dockerignore

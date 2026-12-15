@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VK Video Downloader – Download VK Videos in HD | FastMediaDL</title>
+  <meta name="description" content="Download public VK videos in HD as MP4 without a login. Paste a vk.com or vkvideo.ru link and save the video free — no app, no account needed.">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="author" content="FastMediaDL">
+  <meta name="theme-color" content="#071426">
+  <link rel="canonical" href="__SITE_ORIGIN__/vk">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="FastMediaDL">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="VK Video Downloader – Download VK Videos in HD | FastMediaDL">
+  <meta property="og:description" content="Paste a public VK video link and save the MP4 in HD. Free, no login and no app.">
+  <meta property="og:url" content="__SITE_ORIGIN__/vk">
+  <meta property="og:image" content="__SITE_ORIGIN__/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="FastMediaDL — free TikTok, Pinterest, Facebook, Threads, Instagram, VK, Vimeo and Dailymotion media downloaders">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="VK Video Downloader – Download VK Videos in HD | FastMediaDL">
+  <meta name="twitter:description" content="Paste a public VK video link and save the MP4 in HD. Free, no login and no app.">
+  <meta name="twitter:image" content="__SITE_ORIGIN__/og-image.png">
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <!-- FASTMEDIADL_HEAD -->
+  <link rel="stylesheet" href="/styles.css?v=1.5.0">
+  <link rel="stylesheet" href="/vk.css?v=1.5.0">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "FastMediaDL VK Video Downloader",
+    "url": "__SITE_ORIGIN__/vk",
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "Any",
+    "browserRequirements": "Requires JavaScript",
+    "description": "Download public VK videos as MP4 in HD without logging in.",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "publisher": { "@type": "Organization", "name": "FastMediaDL", "url": "__SITE_ORIGIN__/" }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Do I need a VK account to download a video?",
+        "acceptedAnswer": { "@type": "Answer", "text": "No. FastMediaDL reads publicly available VK video pages, so you can paste a public link without logging in. Private, friends-only and deleted videos cannot be fetched." }
+      },
+      {
+        "@type": "Question",
+        "name": "Which VK links work?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Links such as vk.com/video-123_456, vkvideo.ru/video-123_456 and video_ext.php links work. The video must be public; profile links and feed links are not supported." }
+      },
+      {
+        "@type": "Question",
+        "name": "What quality is the downloaded VK video?",
+        "acceptedAnswer": { "@type": "Answer", "text": "FastMediaDL picks the highest MP4 rendition VK exposes, usually 720p or 1080p, and automatically falls back to a lower resolution if that stream is unavailable." }
+      },
+      {
+        "@type": "Question",
+        "name": "Why does a VK video fail to download?",
+        "acceptedAnswer": { "@type": "Answer", "text": "The video may be private, age-restricted, deleted or blocked in your region. Some VK videos also disable third-party playback. Try another public video to confirm the tool is working." }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I download VK clips and VK Video links?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Standard VK video links are supported, including vkvideo.ru links. Clips that use VK's separate short-video player may not expose a direct MP4 and can fail." }
+      },
+      {
+        "@type": "Question",
+        "name": "Is downloading VK videos legal?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Download only media you own or have permission to use, and keep it for personal offline use. Respect VK's terms and the creator's rights." }
+      }
+    ]
+  }
+  </script>
+</head>
+<body data-tool="vk" data-endpoint="/api/vk/resolve" data-label="VK video" data-placeholder="Paste a VK video link…" data-recent-key="fastmediadl:vk:recent" data-type-label="VK video" data-badge="Public video" data-nickname="VK creator">
+  <div class="bg-glow bg-glow--vk" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow--vk-soft" aria-hidden="true"></div>
+
+  <header class="nav">
+    <a class="brand" href="/" aria-label="FastMediaDL home">
+      <span class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/>
+        </svg>
+      </span>
+      <span>Fast<span class="brand-grad">MediaDL</span></span>
+    </a>
+    <nav class="nav-links" aria-label="Tools and sections">
+      <a href="/">TikTok</a>
+      <a href="/pinterest">Pinterest</a>
+      <a href="/facebook">Facebook</a>
+      <a href="/threads">Threads</a>
+      <a href="/instagram">Instagram</a>
+      <a href="/vk" aria-current="page">VK</a>
+      <a href="/vimeo">Vimeo</a>
+      <a href="/dailymotion">Dailymotion</a>
+      <a class="nav-section" href="#how">How it works</a>
+      <a class="nav-section" href="#faq">FAQ</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="badge"><span class="dot" aria-hidden="true"></span> No login · HD · Free</div>
+      <h1>Download VK videos<br><span class="grad">in HD, no login</span></h1>
+      <p class="lede">Paste a public VK or VK Video link and save the MP4 — free, fast and no app.</p>
+
+      <form class="search" id="form" novalidate>
+        <div class="search-field">
+          <svg class="field-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+          </svg>
+          <input id="url" name="url" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+                 placeholder="Paste a VK video link…" aria-label="VK video link">
+          <button type="button" class="paste-btn" id="pasteBtn">Paste</button>
+        </div>
+        <button type="submit" class="cta" id="submitBtn">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="submitLabel">Download</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M4 20h16"/>
+          </svg>
+        </button>
+      </form>
+
+      <p class="hint">Works with <strong>vk.com/video…</strong>, <strong>vkvideo.ru/video…</strong> and <strong>video_ext.php</strong> links</p>
+      <div class="recent" id="recent" hidden></div>
+    </section>
+
+    <div class="alert" id="error" role="alert" hidden></div>
+
+    <section class="skeleton" id="skeleton" aria-hidden="true" hidden>
+      <div class="result-card">
+        <div class="preview shimmer-block"></div>
+        <div class="details">
+          <div class="sk-author">
+            <span class="sk-avatar shimmer-block"></span>
+            <span class="sk-line shimmer-block w-40"></span>
+          </div>
+          <span class="sk-line shimmer-block w-92"></span>
+          <span class="sk-line shimmer-block w-68"></span>
+          <span class="sk-line shimmer-block w-52"></span>
+          <span class="sk-btn shimmer-block"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="result" id="result" aria-live="polite" hidden>
+      <div class="result-card">
+        <div class="preview" id="preview"></div>
+        <div class="details">
+          <div class="author">
+            <img class="avatar" id="resAvatar" alt="" hidden>
+            <div class="who">
+              <strong id="resNickname"></strong>
+              <span id="resUsername"></span>
+            </div>
+            <span class="badge small" id="resBadge">Public video</span>
+          </div>
+
+          <p class="video-title" id="resTitle" hidden></p>
+
+          <div class="meta">
+            <span id="resType"></span>
+            <span id="resDate"></span>
+            <span id="resDuration"></span>
+          </div>
+
+          <div class="stats" id="stats" role="list" hidden>
+            <span class="stat" role="listitem" title="Views">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <b id="statPlays">0</b>
+            </span>
+            <span class="stat" role="listitem" title="Likes">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 3 8.5c0 2.3 1.5 4.05 3 5.5l6 6Z"/></svg>
+              <b id="statLikes">0</b>
+            </span>
+            <span class="stat" role="listitem" title="Comments">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+              <b id="statComments">0</b>
+            </span>
+          </div>
+
+          <div class="actions">
+            <a class="btn primary" id="dlVideo" href="#" download hidden>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M4 20h16"/></svg>
+              <span>Download video</span>
+              <em>MP4</em>
+            </a>
+            <button class="btn subtle" id="copyBtn" type="button">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>Copy direct link</span>
+            </button>
+          </div>
+
+          <p class="note">Public VK videos only. VK media links are signed and expire — download soon after fetching.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="features" aria-label="Features">
+      <article class="feature">
+        <span class="feature-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.7 8.9a2 2 0 0 1-1.2 0C6.9 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7a2 2 0 0 1 1.6 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1Z"/><path d="m9 12 2 2 4-4"/></svg>
+        </span>
+        <h3>No login</h3>
+        <p>No VK account, cookies or extension needed. Paste a public video link and go.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.8L20 10.7l-6.1 1.9L12 18.4l-1.9-5.8L4 10.7l6.1-1.9Z"/><path d="M19 17v4M17 19h4M5 3v4M3 5h4"/></svg>
+        </span>
+        <h3>HD MP4</h3>
+        <p>We pick the highest rendition VK exposes, usually 1080p, with automatic lower-quality fallback.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3Z"/></svg>
+        </span>
+        <h3>VK &amp; VK Video</h3>
+        <p>Works with vk.com/video links, vkvideo.ru links and public video_ext.php embeds.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h2M6 8v8M10 4v16M14 7v10M18 10v4M22 12h0"/></svg>
+        </span>
+        <h3>Any device</h3>
+        <p>Runs in your browser on desktop and mobile. No app, no account, no install.</p>
+      </article>
+    </section>
+
+    <section class="how" id="how">
+      <div class="section-head">
+        <span class="eyebrow">Three steps</span>
+        <h2>From VK link to download in seconds</h2>
+      </div>
+      <ol class="steps">
+        <li>
+          <span class="step-num">1</span>
+          <h3>Copy the link</h3>
+          <p>Open the VK video and tap <strong>Share</strong> then <strong>Copy link</strong>. Make sure the video is public.</p>
+        </li>
+        <li>
+          <span class="step-num">2</span>
+          <h3>Paste it above</h3>
+          <p>Drop the link in the box. We'll read the public page and show you a preview.</p>
+        </li>
+        <li>
+          <span class="step-num">3</span>
+          <h3>Save it</h3>
+          <p>Hit download and the MP4 lands in your Downloads folder — no login, no extra steps.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="faq" id="faq">
+      <div class="section-head">
+        <span class="eyebrow">Good to know</span>
+        <h2>Frequently asked questions</h2>
+      </div>
+      <details>
+        <summary>Do I need a VK account?</summary>
+        <p>No. FastMediaDL only reads publicly available VK video pages, so no login or cookie is required. Private, friends-only and deleted videos cannot be fetched.</p>
+      </details>
+      <details>
+        <summary>Which VK links work?</summary>
+        <p>Links in the form <strong>vk.com/video-123_456</strong>, <strong>vkvideo.ru/video-123_456</strong> and public <strong>video_ext.php</strong> embeds work. Profile links and feed links are not supported.</p>
+      </details>
+      <details>
+        <summary>What quality is the downloaded video?</summary>
+        <p>FastMediaDL picks the highest MP4 rendition VK exposes, usually 720p or 1080p, and falls back to the next best quality if the top stream is unavailable.</p>
+      </details>
+      <details>
+        <summary>Why do some VK videos fail?</summary>
+        <p>VK requires a login for private, age-restricted, region-locked or deleted videos. Some uploads also disable playback outside VK. Double-check that the video opens normally in a browser while logged out.</p>
+      </details>
+      <details>
+        <summary>Can I download VK clips?</summary>
+        <p>Standard VK video links are supported, including VK Video. Short clips that use VK's separate clip player may not expose a direct MP4 and can fail.</p>
+      </details>
+      <details>
+        <summary>Is this legal?</summary>
+        <p>Download only media you own or have permission to use, and keep it for personal offline use. Respect VK's terms and the creator's rights.</p>
+      </details>
+    </section>
+    <section class="tool-about" aria-label="About the VK downloader">
+      <div class="section-head">
+        <span class="eyebrow">Free VK downloader</span>
+        <h2>Download VK videos online in HD</h2>
+      </div>
+      <p>FastMediaDL is a free VK video downloader that saves public vk.com and vkvideo.ru videos as MP4 files without a login. Paste a link to preview the video, pick the highest available quality and save it to your phone, tablet or computer. No VK account, cookies or browser extension are needed. You can also try the <a href="/">TikTok downloader</a>, <a href="/pinterest">Pinterest downloader</a>, <a href="/facebook">Facebook downloader</a>, <a href="/threads">Threads downloader</a>, <a href="/instagram">Instagram downloader</a>, <a href="/vimeo">Vimeo downloader</a> or <a href="/dailymotion">Dailymotion downloader</a>.</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <a class="brand brand--small" href="/" aria-label="FastMediaDL home">
+          <span class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
+          </span>
+          <span>Fast<span class="brand-grad">MediaDL</span></span>
+        </a>
+        <p>Free, no-login downloaders for TikTok, Pinterest, Facebook, Threads, Instagram, VK, Vimeo and Dailymotion. For personal, offline use only. FastMediaDL is not affiliated with any platform.</p>
+      </div>
+      <nav class="footer-links" aria-label="Footer">
+        <div>
+          <span class="footer-heading">Tools</span>
+          <a href="/">TikTok downloader</a>
+          <a href="/pinterest">Pinterest downloader</a>
+          <a href="/facebook">Facebook downloader</a>
+          <a href="/threads">Threads downloader</a>
+          <a href="/instagram">Instagram downloader</a>
+          <a href="/vk">VK downloader</a>
+          <a href="/vimeo">Vimeo downloader</a>
+          <a href="/dailymotion">Dailymotion downloader</a>
+        </div>
+        <div>
+          <span class="footer-heading">Site</span>
+          <a href="/about">About</a>
+          <a href="/contact">Contact</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
+          <a href="/dmca">DMCA</a>
+        </div>
+      </nav>
+    </div>
+    <div class="footer-bottom">
+      <span>© <span id="year">2026</span> FastMediaDL. All rights reserved.</span>
+      <button type="button" class="footer-link" data-cookie-settings>Cookie settings</button>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <!-- FASTMEDIADL_COOKIE_BANNER -->
+
+  <script src="/site.js?v=1.5.0" defer></script>
+  <script src="/video-tool.js?v=1.5.0" defer></script>
+</body>
+</html>

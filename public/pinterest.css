@@ -1,0 +1,108 @@
+/* Pinterest-specific styles */
+:root {
+  --pinterest-red: #e60023;
+  --pinterest-pink: #ff5a7d;
+  --grad-pinterest: linear-gradient(115deg, #e60023 0%, #ff5a7d 45%, #ff8a9e 100%);
+}
+
+.bg-glow--pink {
+  background: #ff5a7d;
+  top: -220px;
+  right: -220px;
+  animation-delay: -9s;
+}
+
+.brand-grad {
+  background: var(--grad-pinterest);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.grad {
+  background: var(--grad-pinterest);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.badge .dot {
+  background: var(--pinterest-red);
+  box-shadow: 0 0 12px var(--pinterest-red);
+}
+
+.cta {
+  background: linear-gradient(135deg, var(--pinterest-red) 0%, var(--pinterest-pink) 100%);
+  box-shadow: 0 12px 34px rgba(230, 0, 35, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.cta:hover:not(:disabled) {
+  box-shadow: 0 16px 42px rgba(230, 0, 35, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.cta.loading .spinner {
+  border-top-color: #fff;
+}
+
+.feature-icon {
+  border-color: rgba(230, 0, 35, 0.16);
+  background: linear-gradient(135deg, rgba(230, 0, 35, 0.12), rgba(255, 90, 125, 0.09));
+  color: var(--pinterest-red);
+}
+
+.step-num {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: linear-gradient(135deg, rgba(230, 0, 35, 0.14), rgba(255, 90, 125, 0.14));
+}
+
+.btn.primary {
+  background: linear-gradient(135deg, var(--pinterest-red), var(--pinterest-pink));
+  box-shadow: 0 12px 32px rgba(230, 0, 35, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.btn.primary:hover {
+  box-shadow: 0 16px 40px rgba(230, 0, 35, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.badge.small {
+  border-color: rgba(230, 0, 35, 0.24);
+  background: rgba(230, 0, 35, 0.07);
+  color: var(--pinterest-red);
+}
+
+.eyebrow {
+  color: var(--pinterest-red);
+}
+
+.faq details[open] summary::after {
+  color: var(--pinterest-red);
+}
+
+.chip:hover {
+  border-color: rgba(230, 0, 35, 0.3);
+  background: rgba(230, 0, 35, 0.06);
+}
+
+.search:focus-within {
+  border-color: rgba(230, 0, 35, 0.4);
+  box-shadow: 0 0 0 4px rgba(230, 0, 35, 0.07), 0 26px 70px rgba(0, 0, 0, 0.5);
+}
+
+.alert {
+  border-color: rgba(230, 0, 35, 0.28);
+  background: rgba(230, 0, 35, 0.08);
+  color: #ffb4c2;
+}
+
+:focus-visible {
+  outline: 2px solid rgba(230, 0, 35, 0.65);
+  outline-offset: 2px;
+}
+
+.preview-empty {
+  margin: 0;
+  padding: 24px;
+  color: var(--muted-2);
+  font-size: 0.9rem;
+  text-align: center;
+}

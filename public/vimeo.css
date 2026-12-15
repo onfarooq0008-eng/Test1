@@ -1,0 +1,101 @@
+/* Vimeo-specific styles — Vimeo's sky blue on the shared dark layout. */
+:root {
+  --vimeo-accent: #6ee7ff;
+  --vimeo-accent-2: #1ab7ea;
+  --grad-vimeo: linear-gradient(115deg, #d7fbff 0%, #6ee7ff 45%, #1ab7ea 100%);
+}
+
+.bg-glow--vimeo {
+  background: #1ab7ea;
+  top: -240px;
+  left: -170px;
+  opacity: 0.2;
+  animation-delay: -2s;
+}
+
+.bg-glow--vimeo-soft {
+  background: #6ee7ff;
+  top: -250px;
+  right: -230px;
+  opacity: 0.12;
+  animation-delay: -7s;
+}
+
+.brand-grad,
+.grad {
+  background: var(--grad-vimeo);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.badge .dot {
+  background: var(--vimeo-accent);
+  box-shadow: 0 0 12px var(--vimeo-accent);
+}
+
+.cta {
+  background: linear-gradient(135deg, #6ee7ff 0%, #1ab7ea 100%);
+  color: #04161d;
+  box-shadow: 0 12px 34px rgba(26, 183, 234, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.cta:hover:not(:disabled) {
+  filter: brightness(1.05);
+  box-shadow: 0 16px 42px rgba(26, 183, 234, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.cta.loading .spinner {
+  border-color: rgba(4, 22, 29, 0.25);
+  border-top-color: #04161d;
+}
+
+.feature-icon {
+  border-color: rgba(110, 231, 255, 0.26);
+  background: linear-gradient(135deg, rgba(26, 183, 234, 0.2), rgba(110, 231, 255, 0.07));
+  color: var(--vimeo-accent);
+}
+
+.step-num {
+  border-color: rgba(110, 231, 255, 0.24);
+  background: linear-gradient(135deg, rgba(26, 183, 234, 0.28), rgba(110, 231, 255, 0.1));
+}
+
+.btn.primary {
+  background: linear-gradient(135deg, #6ee7ff, #1ab7ea);
+  color: #04161d;
+  box-shadow: 0 12px 32px rgba(26, 183, 234, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.btn.primary:hover {
+  box-shadow: 0 16px 40px rgba(26, 183, 234, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.badge.small {
+  border-color: rgba(110, 231, 255, 0.3);
+  background: rgba(26, 183, 234, 0.12);
+  color: #b9f5ff;
+}
+
+.eyebrow {
+  color: var(--vimeo-accent);
+}
+
+.faq details[open] summary::after {
+  color: var(--vimeo-accent);
+}
+
+.chip:hover {
+  border-color: rgba(110, 231, 255, 0.38);
+  background: rgba(26, 183, 234, 0.1);
+}
+
+.search:focus-within {
+  border-color: rgba(110, 231, 255, 0.52);
+  box-shadow: 0 0 0 4px rgba(26, 183, 234, 0.13), 0 26px 70px rgba(0, 0, 0, 0.5);
+}
+
+:focus-visible {
+  outline: 2px solid rgba(110, 231, 255, 0.8);
+  outline-offset: 2px;
+}

@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin Panel – FastMediaDL</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#060609">
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/ui.css?v=1.0.0">
+</head>
+<body>
+  <main class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/favicon-192.png" alt="" width="34" height="34">
+        <span>FastMediaDL <strong>Admin</strong></span>
+      </div>
+      <button id="logoutBtn" class="btn btn-ghost hidden" type="button">Sign out</button>
+    </header>
+
+    <!-- Step 1: 4-digit PIN -->
+    <section id="screen-pin" class="card center">
+      <h1>Admin access</h1>
+      <p class="muted">Enter the 4-digit security PIN to continue.</p>
+      <div class="pin-boxes" id="pinBoxes">
+        <input class="pin-digit" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="PIN digit 1">
+        <input class="pin-digit" inputmode="numeric" maxlength="1" aria-label="PIN digit 2">
+        <input class="pin-digit" inputmode="numeric" maxlength="1" aria-label="PIN digit 3">
+        <input class="pin-digit" inputmode="numeric" maxlength="1" aria-label="PIN digit 4">
+      </div>
+      <div class="numpad" id="numpad">
+        <button type="button" data-key="1">1</button>
+        <button type="button" data-key="2">2</button>
+        <button type="button" data-key="3">3</button>
+        <button type="button" data-key="4">4</button>
+        <button type="button" data-key="5">5</button>
+        <button type="button" data-key="6">6</button>
+        <button type="button" data-key="7">7</button>
+        <button type="button" data-key="8">8</button>
+        <button type="button" data-key="9">9</button>
+        <button type="button" data-key="clear" class="pad-util">Clear</button>
+        <button type="button" data-key="0">0</button>
+        <button type="button" data-key="back" class="pad-util" aria-label="Backspace">&#9003;</button>
+      </div>
+      <p id="pinError" class="error hidden" role="alert"></p>
+    </section>
+
+    <!-- Step 2: username + password -->
+    <section id="screen-login" class="card center hidden">
+      <h1>Sign in</h1>
+      <p class="muted">PIN accepted. Enter the admin username and password.</p>
+      <form id="loginForm" autocomplete="off">
+        <label class="field">
+          <span>Username</span>
+          <input id="loginUsername" type="text" autocomplete="username" required>
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="loginPassword" type="password" autocomplete="current-password" required>
+        </label>
+        <button class="btn btn-primary wide" type="submit">Sign in</button>
+      </form>
+      <p id="loginError" class="error hidden" role="alert"></p>
+    </section>
+
+    <!-- Step 3: settings panel -->
+    <section id="screen-panel" class="hidden">
+      <p id="panelNotice" class="notice hidden" role="status"></p>
+
+      <form id="settingsForm">
+        <div class="card">
+          <h2>Site &amp; SEO</h2>
+          <div class="grid2">
+            <label class="field"><span>Public origin (PUBLIC_ORIGIN)</span>
+              <input id="f_PUBLIC_ORIGIN" type="text" placeholder="https://fastmediadl.site">
+            </label>
+            <label class="field"><span>Contact email</span>
+              <input id="f_CONTACT_EMAIL" type="email" placeholder="support@example.com">
+            </label>
+            <label class="field"><span>AdSense client (ADSENSE_CLIENT)</span>
+              <input id="f_ADSENSE_CLIENT" type="text" placeholder="ca-pub-1234567890123456">
+            </label>
+            <label class="field"><span>Search Console verification</span>
+              <input id="f_GOOGLE_SITE_VERIFICATION" type="text" placeholder="token">
+            </label>
+          </div>
+          <label class="field">
+            <span>ads.txt content <small>(leave empty to auto-generate from the AdSense client)</small></span>
+            <textarea id="f_adsTxt" rows="4" spellcheck="false" placeholder="google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0"></textarea>
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>APIs &amp; providers</h2>
+          <div class="toggles">
+            <label class="toggle"><input type="checkbox" id="f_BOXLAND_ENABLED"> Boxland enabled</label>
+            <label class="toggle"><input type="checkbox" id="f_THREADS_API_ENABLED"> Threads API enabled</label>
+            <label class="toggle"><input type="checkbox" id="f_OMNIDL_ENABLED"> OmniDL enabled</label>
+            <label class="toggle"><input type="checkbox" id="f_GALLERY_DL_ENABLED"> gallery-dl enabled</label>
+          </div>
+
+          <label class="field">
+            <span>Boxland API keys <small>(one per line)</small></span>
+            <textarea id="f_BOXLAND_API_KEYS" rows="3" spellcheck="false" placeholder="Leave blank to keep the current keys"></textarea>
+          </label>
+          <div class="grid2">
+            <label class="field"><span>Boxland API bases (comma separated)</span>
+              <input id="f_BOXLAND_API_BASE_URLS" type="text">
+            </label>
+            <label class="field"><span>Boxland daily limit per key</span>
+              <input id="f_BOXLAND_DAILY_LIMIT_PER_KEY" type="number" min="1" max="100000">
+            </label>
+            <label class="field"><span>Threads API URL</span>
+              <input id="f_THREADS_API_URL" type="text">
+            </label>
+            <label class="field"><span>gallery-dl path</span>
+              <input id="f_GALLERY_DL_PATH" type="text">
+            </label>
+          </div>
+
+          <h3>Vimeo API</h3>
+          <div class="grid2">
+            <label class="field"><span>Access token</span>
+              <input id="f_VIMEO_ACCESS_TOKEN" type="password" autocomplete="new-password" placeholder="Leave blank to keep current">
+            </label>
+            <label class="field"><span>Client ID</span>
+              <input id="f_VIMEO_CLIENT_ID" type="text">
+            </label>
+            <label class="field"><span>Client secret</span>
+              <input id="f_VIMEO_CLIENT_SECRET" type="password" autocomplete="new-password" placeholder="Leave blank to keep current">
+            </label>
+            <label class="field"><span>Client Basic (optional override)</span>
+              <input id="f_VIMEO_CLIENT_BASIC" type="password" autocomplete="new-password" placeholder="Leave blank to keep current">
+            </label>
+          </div>
+
+          <h3>Dailymotion API</h3>
+          <div class="grid2">
+            <label class="field"><span>Partner access token</span>
+              <input id="f_DAILYMOTION_ACCESS_TOKEN" type="password" autocomplete="new-password" placeholder="Leave blank to keep current">
+            </label>
+            <label class="field"><span>Client ID</span>
+              <input id="f_DAILYMOTION_CLIENT_ID" type="text">
+            </label>
+            <label class="field"><span>Client secret</span>
+              <input id="f_DAILYMOTION_CLIENT_SECRET" type="password" autocomplete="new-password" placeholder="Leave blank to keep current">
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Binaries &amp; cookie files</h2>
+          <div class="toggles">
+            <label class="toggle"><input type="checkbox" id="f_COOKIES_AUTO_UPDATE"> Auto-update cookies (watch files for changes)</label>
+          </div>
+          <div class="grid2">
+            <label class="field"><span>yt-dlp path (YT_DLP_PATH)</span>
+              <input id="f_YT_DLP_PATH" type="text" placeholder="yt-dlp">
+            </label>
+            <label class="field"><span>ffmpeg path (FFMPEG_PATH)</span>
+              <input id="f_FFMPEG_PATH" type="text" placeholder="ffmpeg">
+            </label>
+            <label class="field"><span>Instagram cookies file</span>
+              <input id="f_INSTAGRAM_COOKIES" type="text">
+            </label>
+            <label class="field"><span>Threads cookies file</span>
+              <input id="f_THREADS_COOKIES" type="text">
+            </label>
+            <label class="field"><span>Legacy yt-dlp cookies (YT_DLP_COOKIES)</span>
+              <input id="f_YT_DLP_COOKIES" type="text" placeholder="optional">
+            </label>
+            <label class="field"><span>Cookie uploads directory</span>
+              <input id="f_COOKIES_UPLOAD_DIR" type="text" placeholder="cookies/ (app folder)">
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Timeouts &amp; limits</h2>
+          <p class="muted small">Milliseconds unless noted. Values are clamped to safe ranges on save; clearing a field restores the environment default.</p>
+          <div class="grid2">
+            <label class="field"><span>yt-dlp timeout</span><input id="f_YT_DLP_TIMEOUT_MS" type="number" min="5000" max="180000"></label>
+            <label class="field"><span>Threads yt-dlp timeout</span><input id="f_THREADS_YTDLP_TIMEOUT_MS" type="number" min="5000" max="60000"></label>
+            <label class="field"><span>gallery-dl timeout</span><input id="f_GALLERY_DL_TIMEOUT_MS" type="number" min="5000" max="120000"></label>
+            <label class="field"><span>gallery-dl max concurrent</span><input id="f_GALLERY_DL_MAX_CONCURRENT" type="number" min="1" max="8"></label>
+            <label class="field"><span>Pinterest page timeout</span><input id="f_PINTEREST_PAGE_TIMEOUT_MS" type="number" min="5000" max="60000"></label>
+            <label class="field"><span>Vimeo API timeout</span><input id="f_VIMEO_API_TIMEOUT_MS" type="number" min="5000" max="60000"></label>
+            <label class="field"><span>Dailymotion API timeout</span><input id="f_DAILYMOTION_API_TIMEOUT_MS" type="number" min="5000" max="60000"></label>
+            <label class="field"><span>Boxland attempt timeout</span><input id="f_BOXLAND_TIMEOUT_MS" type="number" min="2000" max="30000"></label>
+            <label class="field"><span>Boxland total timeout</span><input id="f_BOXLAND_TOTAL_TIMEOUT_MS" type="number" min="5000" max="60000"></label>
+            <label class="field"><span>Boxland max concurrent</span><input id="f_BOXLAND_MAX_CONCURRENCY" type="number" min="1" max="8"></label>
+            <label class="field"><span>Media download timeout</span><input id="f_MEDIA_TIMEOUT_MS" type="number" min="5000" max="3600000"></label>
+            <label class="field"><span>Resolve cache TTL</span><input id="f_RESOLVE_CACHE_TTL_MS" type="number" min="0" max="600000"></label>
+            <label class="field"><span>yt-dlp result cache TTL</span><input id="f_YT_DLP_CACHE_TTL_MS" type="number" min="0" max="3600000"></label>
+            <label class="field"><span>Merged temp max age</span><input id="f_MERGE_TEMP_MAX_AGE_MS" type="number" min="30000" max="3600000"></label>
+            <label class="field"><span>Merged temp sweep interval</span><input id="f_MERGE_SWEEP_INTERVAL_MS" type="number" min="5000" max="300000"></label>
+            <label class="field"><span>Short-link expand timeout</span><input id="f_EXPAND_TIMEOUT_MS" type="number" min="3000" max="20000"></label>
+            <label class="field"><span>Cookie watch interval</span><input id="f_COOKIES_WATCH_INTERVAL_MS" type="number" min="5000" max="600000"></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Admin credentials</h2>
+          <p class="muted small">Changing these takes effect immediately — keep the new values safe. Leaving a secret blank keeps the current one.</p>
+          <div class="grid2">
+            <label class="field"><span>4-digit PIN</span>
+              <input id="f_ADMIN_PIN" type="password" inputmode="numeric" autocomplete="new-password" placeholder="Leave blank to keep current">
+            </label>
+            <label class="field"><span>Username</span>
+              <input id="f_ADMIN_USERNAME" type="text">
+            </label>
+            <label class="field"><span>Password</span>
+              <input id="f_ADMIN_PASSWORD" type="password" autocomplete="new-password" placeholder="Leave blank to keep current">
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>IP management</h2>
+          <p class="muted">Blocked IPs are rejected site-wide (the panel itself stays reachable so mistakes can be undone). Admin allow-list: when non-empty, only those IPs (plus loopback) can open this panel.</p>
+
+          <h3>Blocked IPs</h3>
+          <div id="blockedChips" class="chips"></div>
+          <div class="ip-add">
+            <input id="blockedInput" type="text" placeholder="203.0.113.10" aria-label="IP to block">
+            <button id="blockedAdd" class="btn" type="button">Block IP</button>
+          </div>
+
+          <h3>Admin allow-list</h3>
+          <div id="allowChips" class="chips"></div>
+          <div class="ip-add">
+            <input id="allowInput" type="text" placeholder="203.0.113.10" aria-label="IP to allow for the panel">
+            <button id="allowAdd" class="btn" type="button">Allow IP</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Platform cookies</h2>
+          <p class="muted">Upload a Netscape <code>cookies.txt</code> export per account. You can add <strong>multiple accounts per platform</strong> — one is chosen <strong>at random</strong> for each extraction, so accounts rotate automatically. Files are filtered to the platform's domains and validated on upload.</p>
+
+          <div class="cookie-platform">
+            <h3>Instagram cookies</h3>
+            <p class="muted" id="cookieStatusInstagram">Loading…</p>
+            <div id="cookieAccountsInstagram" class="chips"></div>
+            <div class="ip-add">
+              <input type="file" id="uploadInstagram" class="file-input" accept=".txt,text/plain" aria-label="Instagram cookies file">
+              <button id="uploadInstagramBtn" class="btn" type="button">Upload Instagram cookies</button>
+            </div>
+          </div>
+
+          <div class="cookie-platform">
+            <h3>Threads cookies</h3>
+            <p class="muted" id="cookieStatusThreads">Loading…</p>
+            <div id="cookieAccountsThreads" class="chips"></div>
+            <div class="ip-add">
+              <input type="file" id="uploadThreads" class="file-input" accept=".txt,text/plain" aria-label="Threads cookies file">
+              <button id="uploadThreadsBtn" class="btn" type="button">Upload Threads cookies</button>
+            </div>
+          </div>
+
+          <button id="cookieRefreshBtn" class="btn" type="button">Reload cookie files now</button>
+          <p class="muted small">The default <code>instagram-cookies.txt</code> / <code>threads-cookies.txt</code> files in the app folder also count as accounts and are watched automatically — replacing them takes effect without a restart.</p>
+        </div>
+
+        <div class="card">
+          <h2>Tools</h2>
+          <button id="cacheClearBtn" class="btn" type="button">Clear resolver caches</button>
+          <p class="muted small">Clears cached resolutions so links are re-fetched with the current settings/cookies.</p>
+        </div>
+
+        <p class="muted small">PORT, HOST, TRUST_PROXY, ADMIN_SECRET and ADMIN_SETTINGS_PATH stay environment-only (they bind the process, sign sessions, or locate this file).</p>
+
+        <div class="savebar">
+          <span id="saveStatus" class="muted"></span>
+          <button class="btn btn-primary" type="submit">Save settings</button>
+        </div>
+      </form>
+    </section>
+  </main>
+  <script src="/ui.js?v=1.0.0" defer></script>
+</body>
+</html>
