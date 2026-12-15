@@ -9,9 +9,9 @@ HTML/CSS/JS — no frameworks, no npm dependencies, no build step.
   Boxland, then yt-dlp.
 - **Facebook** (`/facebook`) — public videos and reels through Boxland first,
   with yt-dlp as fallback.
-- **Threads** (`/threads`) — public videos, photos and carousel posts through
-  the OmniDL backend first (with Threads cookies), then a free public API,
-  then yt-dlp.
+- **Threads** (`/threads`) — public videos, photos and carousel posts:
+  share links are expanded with Threads cookies, then resolved through the
+  free public API first, then OmniDL/yt-dlp.
 - **Instagram** (`/instagram`) — public reels, videos, photos and carousels
   through the OmniDL backend first (with Instagram cookies), then Boxland,
   then yt-dlp + ffmpeg.
@@ -28,12 +28,11 @@ HTML/CSS/JS — no frameworks, no npm dependencies, no build step.
 
 - One downloader UI for TikTok, Pinterest, Facebook, Threads, Instagram, VK,
   Vimeo and Dailymotion
-- Instagram and Threads through the [OmniDL](https://github.com/DzarelDeveloper/OmniDL)
+- Instagram through the [OmniDL](https://github.com/DzarelDeveloper/OmniDL)
   backend first (gallery-dl, then yt-dlp) using auto-updated platform cookie
   files (`instagram-cookies.txt` / `threads-cookies.txt`): replacing a cookie
   file on the server is picked up without a restart. If OmniDL fails,
-  Instagram falls through to Boxland and Threads to the free public API, then
-  yt-dlp + ffmpeg
+  Instagram falls through to Boxland, then yt-dlp + ffmpeg
 - TikTok and Facebook resolution through the
   [Boxland](https://boxland.app/video-downloader-api) API with round-robin key
   rotation and ordered endpoint failover, then yt-dlp + ffmpeg as the fallback
@@ -42,8 +41,8 @@ HTML/CSS/JS — no frameworks, no npm dependencies, no build step.
 - Pinterest through the [OmniDL](https://github.com/DzarelDeveloper/OmniDL)
   backend (gallery-dl), then a direct pin page/CDN scrape, then Boxland, then
   yt-dlp + ffmpeg
-- Threads video, photo and carousel posts through OmniDL first, then a free
-  public API, then yt-dlp as the final fallback
+- Threads video, photo and carousel posts: share links expanded with Threads
+  cookies, then the free public API, then OmniDL/yt-dlp as fallbacks
 - Vimeo through its own API (progressive MP4 files) first, then yt-dlp +
   ffmpeg; Dailymotion through its own player-metadata/HLS API first, then an
   optional partner downloads endpoint, then yt-dlp + ffmpeg
@@ -285,7 +284,7 @@ After deploying:
 | `GET /api/resolve?url=<tiktok link>` | Resolve a TikTok link to metadata and proxied media links (Boxland, then yt-dlp) |
 | `GET /api/pinterest/resolve?url=<pin link>` | Resolve a Pinterest pin (OmniDL gallery-dl, page scrape, Boxland, then yt-dlp) |
 | `GET /api/facebook/resolve?url=<facebook link>` | Resolve a public Facebook video or reel (Boxland, then yt-dlp) |
-| `GET /api/threads/resolve?url=<threads link>` | Resolve a public Threads video, photo or carousel (OmniDL, then public API, then yt-dlp) |
+| `GET /api/threads/resolve?url=<threads link>` | Resolve a public Threads video, photo or carousel (share-link expansion with cookies, then public API, OmniDL, yt-dlp) |
 | `GET /api/instagram/resolve?url=<instagram link>` | Resolve a public Instagram reel, video, photo or carousel (OmniDL, then Boxland, then yt-dlp) |
 | `GET /api/vk/resolve?url=<vk link>` | Resolve a public VK or VK Video link through yt-dlp |
 | `GET /api/vimeo/resolve?url=<vimeo link>` | Resolve a public or unlisted Vimeo video (Vimeo API, then yt-dlp) |
@@ -411,11 +410,13 @@ Pinterest uses a **four-stage pipeline** modelled on
 Every stage logs `[pinterest-resolve] provider=… status=…`, and no stage ever
 invents a URL: a pin that none of them can resolve returns a clear error.
 
-If OmniDL fails for Instagram/Threads, their **API systems** run next:
-Instagram uses Boxland (above), Threads uses the free public API. Its response
-is mapped to the legacy shape and cached like any other successful resolution.
-If the API errors, returns no media, is disabled, or returns a silent video,
-yt-dlp runs as the final fallback.
+If OmniDL fails for Instagram, its **API system** runs next: Boxland (above).
+Threads runs the free public API right after share-link expansion (bundled
+yt-dlp has no Threads extractor, so putting its stage first only added a slow
+guaranteed failure), then OmniDL/yt-dlp with the Threads cookies. API
+responses are mapped to the legacy shape and cached like any other successful
+resolution. If the API errors, returns no media, is disabled, or returns a
+silent video, the OmniDL/yt-dlp stages run as fallbacks.
 
 Vimeo is resolved by **its own API first**: a client-credentials token is
 obtained from `api.vimeo.com/oauth/authorize/client` (operator credentials via
@@ -469,9 +470,15 @@ user gets a clear error.
 Pinterest links are normalized (`pin.it` is expanded) and resolved through a
 four-stage pipeline: the **OmniDL gallery-dl backend**, a **direct pin
 page/CDN scrape**, Boxland, and finally yt-dlp. Video pins and image pins come
-back as downloadable media (each image individually, carousels included). Pins
-none of the resolvers can read return a clear error instead of a guessed URL.
-The legacy ZIP route and provider adapters were removed.
+back as downloadable media (each image individually, carousels included).
+Most Pinterest video pins are **HLS-only** (gallery-dl returns a `ytdl:`
+`.m3u8` with no MP4 fallback): those are remuxed to a real MP4 at download
+time by resolving the master playlist to its single fragmented-MP4 media
+files and stream-copying them through ffmpeg (ffmpeg's HLS demuxer mishandles
+Pinterest's byte-range segments) — a video pin is never downgraded to its
+poster image. Pins none of the resolvers can read return a clear error
+instead of a guessed URL. The legacy ZIP route and provider adapters were
+removed.
 
 ### Facebook
 
@@ -483,9 +490,11 @@ posts return a clear error; yt-dlp cookies can be supplied through
 
 ### Threads
 
-Threads is resolved by the **OmniDL backend first** (yt-dlp stage with the
-Threads cookies from `threads-cookies.txt`; gallery-dl has no Threads
-extractor). If OmniDL fails, the free public Threads API runs next:
+Threads share links (`/share/<code>`) are expanded first: Threads serves
+them to browser agents as a JS shell with no redirect, but redirects crawler
+agents — so expansion uses Meta's `facebookexternalhit` UA plus a Threads
+cookie snapshot, landing on the canonical `@user/post/<code>` URL. The free
+public Threads API then runs on that canonical URL:
 `GET https://backend1.tioo.eu.org/threads?url=<threads post>` (configurable via
 `THREADS_API_URL`). It returns `type`, `image`, `video` and `download` fields,
 which are mapped into the legacy response. The endpoint requires no key and is
@@ -497,7 +506,11 @@ are never bypassed.
 
 Instagram is resolved by the **OmniDL backend first** (gallery-dl with the
 Instagram cookies, then yt-dlp — gallery-dl delegates reels to yt-dlp via a
-`ytdl:` pseudo-URL, which the yt-dlp stage handles). Posts need cookies when
+`ytdl:` pseudo-URL, which the yt-dlp stage handles, so reels skip the
+gallery-dl pass entirely and go straight to yt-dlp). The gallery-dl stage is
+capped at 12s so it can never starve the yt-dlp stage, short-link expansion
+uses HEAD requests (only the `Location` header is needed), and repeat
+resolutions are served from the 120s cache. Posts need cookies when
 Instagram requires a login; drop a Netscape `cookies.txt` browser export at
 `instagram-cookies.txt` and the server filters, validates, and hot-reloads it
 automatically (see “Platform cookies” under Resolver credentials).
@@ -569,7 +582,7 @@ used:
 | TikTok | Boxland, then yt-dlp + ffmpeg | Boxland free tier key(s); optional for the fallback path |
 | Pinterest | OmniDL gallery-dl, page/CDN scrape, Boxland, yt-dlp + ffmpeg | No key needed for the first two stages; Boxland key(s) optional |
 | Facebook | Boxland, then yt-dlp + ffmpeg | Boxland free tier key(s); optional for the fallback path |
-| Threads | OmniDL (yt-dlp, cookies), then free public API, then yt-dlp | `threads-cookies.txt` for OmniDL; API needs no key |
+| Threads | Share-link expansion (cookies), then free public API, then OmniDL (yt-dlp, cookies), then yt-dlp | `threads-cookies.txt` for expansion/OmniDL; API needs no key |
 | VK | yt-dlp | None |
 | Vimeo | Vimeo API, then yt-dlp + ffmpeg | None required; optional own app/token via `VIMEO_*` |
 | Dailymotion | Dailymotion API + HLS media, official partner (optional), then yt-dlp | None required; optional partner token via `DAILYMOTION_*` |

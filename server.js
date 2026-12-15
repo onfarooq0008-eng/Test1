@@ -7,10 +7,11 @@
  * Zero dependencies. Node 18+.
  *
  * How it works:
- *  - Instagram and Threads resolve through the OmniDL backend first
- *    (gallery-dl, then yt-dlp — with the platform cookie file), then through
- *    their API systems (Boxland for Instagram, the free public API for
- *    Threads), then yt-dlp + ffmpeg.
+ *  - Instagram resolves through the OmniDL backend first (gallery-dl, then
+ *    yt-dlp — with the platform cookie file), then Boxland, then yt-dlp.
+ *    Threads share links are expanded with Threads cookies (crawler UA —
+ *    browser agents get a JS shell instead of the redirect), then the free
+ *    public API, then OmniDL/yt-dlp.
  *  - TikTok and Facebook resolve through Boxland first (round-robin key
  *    rotation + ordered endpoint failover), then yt-dlp + ffmpeg.
  *  - Pinterest uses the OmniDL backend (gallery-dl first, yt-dlp inside
@@ -1938,25 +1939,68 @@ async function cancelResponseBody(res) {
  * are cancelled instead of downloaded. Returns a fresh normalized info
  * object for the final canonical URL (originalUrl is preserved).
  */
+// Cookie header built from a Threads snapshot (for share-link expansion).
+function threadsCookieHeader() {
+  try {
+    const snapshot = pickCookieSnapshot('threads');
+    if (!snapshot) return '';
+    const pairs = fs
+      .readFileSync(snapshot.path, 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => line && !line.startsWith('#'))
+      .map((line) => {
+        const parts = line.replace(/^#HttpOnly_/, '').split('\t');
+        return parts.length >= 7 ? `${parts[5]}=${parts[6]}` : null;
+      })
+      .filter(Boolean);
+    return pairs.join('; ').slice(0, 8000);
+  } catch {
+    return '';
+  }
+}
+
 async function expandSocialShortLink(info, options = {}) {
   if (!info || !info.needsExpansion) return info;
   const timeoutMs = options.timeoutMs || EXPAND_TIMEOUT_MS;
   let current = new URL(info.normalizedUrl);
+  // Threads serves /share/<code> links to browser agents as a JS shell with
+  // no redirect, but redirects crawler agents (facebookexternalhit, curl,
+  // bots) straight to the canonical post. Expansion therefore uses Meta's
+  // crawler UA for Threads (plus a Threads cookie snapshot when available);
+  // every hop is still re-validated below.
+  const isThreads = info.platform === 'threads';
+  const expansionCookie = isThreads ? threadsCookieHeader() : '';
 
   for (let hop = 0; hop <= MAX_SHORT_LINK_REDIRECTS; hop += 1) {
     assertSafeSocialUrl(current, info.platform);
     let res;
     try {
+      const hopHeaders = {
+        'user-agent': isThreads
+          ? 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)'
+          : DESKTOP_UA,
+        accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'accept-language': 'en-US,en;q=0.9',
+        ...(expansionCookie ? { cookie: expansionCookie } : {}),
+      };
+      // HEAD first: expansion only needs the Location header, and the final
+      // hop would otherwise download a full page (Threads shells are
+      // ~260 KB) just to discard it. Fall back to GET when HEAD is refused.
       res = await fetch(current, {
-        method: 'GET',
+        method: 'HEAD',
         redirect: 'manual',
-        headers: {
-          'user-agent': DESKTOP_UA,
-          accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'accept-language': 'en-US,en;q=0.9',
-        },
+        headers: hopHeaders,
         signal: AbortSignal.timeout(timeoutMs),
       });
+      if (res.status === 405 || res.status === 501) {
+        await cancelResponseBody(res);
+        res = await fetch(current, {
+          method: 'GET',
+          redirect: 'manual',
+          headers: hopHeaders,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      }
     } catch (error) {
       throw new ApiError(
         502,
@@ -3582,6 +3626,127 @@ function pinterestImagesFromPin(pin) {
   return images;
 }
 
+// Pinterest video pins are often HLS-only (gallery-dl gives a `ytdl:` .m3u8
+// with no MP4 _fallback). Instead of discarding them (which made the page
+// scraper return the poster image as a "photo"), register a token that
+// remuxes the HLS stream to MP4 with ffmpeg at download time.
+function hlsRemuxToken(hlsUrl, info, filename) {
+  if (!FFMPEG_AVAILABLE) return null;
+  let parsed;
+  try {
+    parsed = new URL(String(hlsUrl || ''));
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    isPrivateOrLocalHost(parsed.hostname) ||
+    !isPinterestCdnHost(parsed.hostname)
+  ) {
+    return null;
+  }
+  const token = storeYtDlpMedia({
+    kind: 'hls-remux',
+    platform: 'pinterest',
+    cookiesPath: '',
+    directVideoUrl: parsed.href,
+    inputUrl: String((info && info.normalizedUrl) || ''),
+    filename: filename || 'pinterest-video.mp4',
+    ext: 'mp4',
+  });
+  return {
+    url: `/api/ytdlp/media?t=${token}`,
+    download:
+      `/api/ytdlp/media?t=${token}&dl=1&fn=` +
+      encodeURIComponent(filename || 'pinterest-video.mp4'),
+  };
+}
+
+async function fetchPinterestHlsText(url) {
+  const res = await fetch(url, {
+    headers: {
+      'user-agent': DESKTOP_UA,
+      accept: '*/*',
+      referer: 'https://www.pinterest.com/',
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`HLS playlist returned ${res.status}`);
+  const text = await res.text();
+  if (text.length > 2 * 1024 * 1024) throw new Error('HLS playlist too large');
+  return text;
+}
+
+function hlsSegmentFileUrls(playlistText, baseUrl) {
+  const files = [];
+  const seen = new Set();
+  const add = (uri) => {
+    if (!uri) return;
+    try {
+      const url = new URL(uri, baseUrl);
+      url.hash = '';
+      if (!seen.has(url.href)) {
+        seen.add(url.href);
+        files.push(url.href);
+      }
+    } catch {
+      /* ignore malformed lines */
+    }
+  };
+  for (const rawLine of String(playlistText || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXT-X-MAP')) {
+      const attrs = parseHlsAttributes(line.slice(line.indexOf(':') + 1));
+      if (attrs.URI) add(attrs.URI);
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    add(line);
+  }
+  return files;
+}
+
+// Pinterest HLS playlists reference byte ranges of a single fragmented-MP4
+// file per variant (plus a separate audio file). ffmpeg's HLS demuxer
+// mishandles those ranges, so resolve the master playlist to the underlying
+// media file URLs and remux those directly. Returns null for classic
+// multi-file HLS (caller falls back to feeding the .m3u8 to ffmpeg).
+async function resolvePinterestHlsFiles(masterUrl) {
+  const master = await fetchPinterestHlsText(masterUrl);
+  const variants = parseDailymotionMaster(master, masterUrl);
+  if (!variants.length) return null;
+  const best = variants.reduce((winner, variant) =>
+    (variant.bandwidth || 0) > (winner.bandwidth || 0) ? variant : winner
+  );
+  const variantText = await fetchPinterestHlsText(best.url);
+  const videoFiles = hlsSegmentFileUrls(variantText, best.url).filter(
+    (url) => normalizeMediaUrl(url) && isPinterestCdnHost(new URL(url).hostname)
+  );
+  if (videoFiles.length !== 1) return null;
+
+  let audioUrl = null;
+  const audioMatch = master.match(
+    /#EXT-X-MEDIA:[^\r\n]*TYPE=AUDIO[^\r\n]*URI="([^"]+)"/i
+  );
+  if (audioMatch) {
+    try {
+      const audioPlaylistUrl = new URL(audioMatch[1], masterUrl).href;
+      const audioText = await fetchPinterestHlsText(audioPlaylistUrl);
+      const audioFiles = hlsSegmentFileUrls(audioText, audioPlaylistUrl).filter(
+        (url) =>
+          normalizeMediaUrl(url) && isPinterestCdnHost(new URL(url).hostname)
+      );
+      if (audioFiles.length === 1) audioUrl = audioFiles[0];
+    } catch {
+      audioUrl = null;
+    }
+  }
+  return { videoUrl: videoFiles[0], audioUrl };
+}
+
 function pinterestVideoCandidate(value) {
   if (!value || typeof value !== 'object') return null;
   const url = normalizeMediaUrl(value.url || value.contentUrl || value.src);
@@ -3608,7 +3773,7 @@ function addPinterestVideo(videos, seen, value) {
   videos.push(candidate);
 }
 
-function pinterestVideosFromPin(pin) {
+function pinterestVideosFromPin(pin, info) {
   const videos = [];
   const seen = new Set();
   if (!pin || typeof pin !== 'object') return videos;
@@ -3651,6 +3816,35 @@ function pinterestVideosFromPin(pin) {
   for (const list of lists) {
     for (const value of list) addPinterestVideo(videos, seen, value);
   }
+  if (!videos.length) {
+    // HLS-only pin: offer an ffmpeg-remuxed MP4 instead of nothing (the
+    // caller then treats this as a video pin, not a photo).
+    for (const list of lists) {
+      const hlsEntry = list.find(
+        (value) =>
+          value &&
+          typeof value === 'object' &&
+          isHlsUrl(String(value.url || ''))
+      );
+      if (!hlsEntry) continue;
+      const remux = hlsRemuxToken(hlsEntry.url, info, 'pinterest-video.mp4');
+      if (remux) {
+        videos.push({
+          url: remux.url,
+          download: remux.download,
+          preset: true,
+          ext: 'mp4',
+          width: Number(hlsEntry.width) || 0,
+          height: Number(hlsEntry.height) || 0,
+          duration: pinterestDurationSeconds(hlsEntry.duration),
+          thumbnail: pinterestImageUrl(
+            hlsEntry.thumbnail || hlsEntry.thumbnail_url
+          ),
+        });
+      }
+      break;
+    }
+  }
   return videos.sort(
     (a, b) => b.height - a.height || b.width - a.width
   );
@@ -3680,11 +3874,13 @@ function buildPinterestMedia(info, options) {
             : video.width > 0
               ? `${video.width}w`
               : String(video.ext || 'mp4').toUpperCase(),
-        url: mediaProxy(video.url),
-        download: proxiedMedia(
-          video.url,
-          mediaFilename(author.username, id, suffix, video.ext || 'mp4')
-        ),
+        url: video.preset ? video.url : mediaProxy(video.url),
+        download: video.preset
+          ? video.download
+          : proxiedMedia(
+              video.url,
+              mediaFilename(author.username, id, suffix, video.ext || 'mp4')
+            ),
       };
     });
     return {
@@ -3701,8 +3897,8 @@ function buildPinterestMedia(info, options) {
       stats,
       cover: coverUrl ? mediaProxy(coverUrl) : null,
       video: {
-        url: mediaProxy(best.url),
-        download: proxiedMedia(best.url, videoName),
+        url: best.preset ? best.url : mediaProxy(best.url),
+        download: best.preset ? best.download : proxiedMedia(best.url, videoName),
         hasAudio: true,
         qualities,
       },
@@ -3893,7 +4089,7 @@ function mapPinterestHtml(html, info) {
   const jsonLd = parsePinterestJsonLd(source);
   const meta = parsePinterestMetaTags(source);
 
-  const videos = pin ? pinterestVideosFromPin(pin) : [];
+  const videos = pin ? pinterestVideosFromPin(pin, info) : [];
   const images = pin ? pinterestImagesFromPin(pin) : [];
   if (!videos.length) videos.push(...pinterestVideosFromJsonLd(jsonLd));
   if (meta['og:video'] || meta['og:video:secure_url']) {
@@ -4002,6 +4198,7 @@ function mapGalleryDlRows(rows, info) {
     // gallery-dl wraps HLS manifests as `ytdl:<url>` with _ytdl_manifest set.
     if (rawUrl.startsWith('ytdl:')) rawUrl = rawUrl.slice('ytdl:'.length);
 
+    let remuxUrl = '';
     if (isHlsUrl(rawUrl)) {
       const fallbacks = Array.isArray(meta._fallback)
         ? meta._fallback
@@ -4014,10 +4211,18 @@ function mapGalleryDlRows(rows, info) {
           !isHlsUrl(candidate) &&
           isAllowedYtDlpMediaUrl(candidate)
       );
-      rawUrl = fallback || '';
+      if (fallback) {
+        rawUrl = fallback;
+      } else {
+        // HLS-only video pin (no MP4 fallback): remux via ffmpeg token.
+        remuxUrl = normalizeMediaUrl(rawUrl);
+        if (!remuxUrl || !FFMPEG_AVAILABLE) continue;
+        rawUrl = remuxUrl;
+      }
     }
     const url = normalizeMediaUrl(rawUrl);
     if (!url) continue;
+    if (seenVideos.has(url)) continue;
     const ext = extensionWithoutDot(
       meta.extension || extensionFromUrl(url, ''),
       ''
@@ -4031,23 +4236,39 @@ function mapGalleryDlRows(rows, info) {
       continue;
     }
 
-    if (isHlsUrl(url)) continue;
-    if (!seenVideos.has(url)) {
-      seenVideos.add(url);
-      videos.push({
-        url,
-        ext: ext || 'mp4',
-        width: Number(meta.width) || 0,
-        height: Number(meta.height) || 0,
-        duration: pinterestDurationSeconds(meta.duration),
-        thumbnail: pinterestImageUrl(
-          meta.thumbnail ||
-            meta.display_url ||
-            (meta.images && meta.images.orig && meta.images.orig.url) ||
-            (meta.video && meta.video.cover)
-        ),
-      });
+    if (isHlsUrl(url) && !remuxUrl) continue;
+    seenVideos.add(url);
+    const videoItem = {
+      url,
+      ext: ext || 'mp4',
+      width: Number(meta.width) || 0,
+      height: Number(meta.height) || 0,
+      duration: pinterestDurationSeconds(meta.duration),
+      thumbnail: pinterestImageUrl(
+        meta.thumbnail ||
+          meta.display_url ||
+          (meta.images && meta.images.orig && meta.images.orig.url) ||
+          (meta.video && meta.video.cover)
+      ),
+    };
+    if (remuxUrl) {
+      const authorName =
+        (meta.pinner && meta.pinner.username) || meta.username || 'pinterest';
+      const remux = hlsRemuxToken(
+        remuxUrl,
+        info,
+        mediaFilename(authorName, String(meta.id || info.mediaId || 'pin'), '', 'mp4')
+      );
+      if (remux) {
+        videoItem.url = remux.url;
+        videoItem.download = remux.download;
+        videoItem.preset = true;
+        videoItem.ext = 'mp4';
+      } else {
+        continue;
+      }
     }
+    videos.push(videoItem);
   }
 
   videos.sort((a, b) => b.height - a.height || b.width - a.width);
@@ -4310,7 +4531,7 @@ async function resolveViaPinterestPage(info) {
 // gallery-dl rows) instead of being returned mute.
 let OMNIDL_ENABLED = !envDisabled(process.env.OMNIDL_ENABLED);
 const INSTAGRAM_RESOLVER_ORDER = ['omnidl', 'boxland', 'ytdlp'];
-const THREADS_RESOLVER_ORDER = ['omnidl', 'threads-api', 'ytdlp'];
+const THREADS_RESOLVER_ORDER = ['threads-api', 'omnidl', 'ytdlp'];
 const OMNI_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'];
 const OMNI_AUDIO_EXTENSIONS = ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac'];
 const OMNI_VIDEO_EXTENSIONS = ['mp4', 'webm', 'mov', 'm4v', 'video'];
@@ -4707,8 +4928,14 @@ async function resolveViaOmniDl(info, options = {}) {
   const cookiesPath = cookiesForPlatform(info.platform);
 
   // Stage 1 (Instagram only): gallery-dl, OmniDL's galleryMetadata.
+  // Reels are skipped: gallery-dl only delegates them back to yt-dlp via a
+  // `ytdl:` pseudo-URL, so running it first just adds seconds before the
+  // yt-dlp stage that actually resolves them. Photo/carousel posts keep
+  // the fast gallery-dl path. Its timeout is capped so a slow gallery-dl
+  // run can never starve the yt-dlp stage for long.
   if (
     info.platform === 'instagram' &&
+    info.mediaType !== 'reel' &&
     GALLERY_DL_ENABLED &&
     !galleryDlUnavailable
   ) {
@@ -4720,7 +4947,7 @@ async function resolveViaOmniDl(info, options = {}) {
       try {
         const rows = await runGalleryDl(
           info.normalizedUrl,
-          GALLERY_DL_TIMEOUT_MS,
+          Math.min(GALLERY_DL_TIMEOUT_MS, 12_000),
           { cookiesPath }
         );
         const data = mapOmniGalleryRows(rows, info);
@@ -6100,7 +6327,22 @@ async function resolveThreadsMedia(info) {
   const started = Date.now();
   const label = 'threads-resolve';
 
-  // 1. OmniDL backend (yt-dlp stage) with the Threads cookies.
+  // 1. Free public API (on the expanded canonical post URL — share links
+  //    are expanded with Threads cookies + a crawler UA in the handler).
+  //    Bundled yt-dlp has no Threads extractor, so putting the OmniDL
+  //    yt-dlp stage first only added a slow guaranteed failure there.
+  const publicApiData = await resolveViaThreadsApi(info);
+  if (publicApiData && !isSilentVideoData(publicApiData)) {
+    return publicApiData;
+  }
+  if (publicApiData) {
+    console.warn(
+      `[${label}] provider=public-api status=silent_video; trying OmniDL/yt-dlp merge`
+    );
+  }
+
+  // 2. OmniDL backend (yt-dlp stage) with the Threads cookies — covers
+  //    yt-dlp builds that do support Threads and login-gated posts.
   try {
     const omnidl = await resolveViaOmniDl(info, {
       timeoutMs: THREADS_YTDLP_TIMEOUT_MS,
@@ -6110,17 +6352,6 @@ async function resolveThreadsMedia(info) {
     console.warn(
       `[${label}] provider=omnidl status=failed:`,
       String((error && error.message) || '').slice(0, 200)
-    );
-  }
-
-  // 2. Free public API.
-  const publicApiData = await resolveViaThreadsApi(info);
-  if (publicApiData && !isSilentVideoData(publicApiData)) {
-    return publicApiData;
-  }
-  if (publicApiData) {
-    console.warn(
-      `[${label}] provider=public-api status=silent_video; trying yt-dlp merge`
     );
   }
 
@@ -6613,7 +6844,7 @@ function runYtDlp(inputUrl, timeoutMs = YT_DLP_TIMEOUT_MS, options = {}) {
       '--no-colors',
       '--no-cache-dir',
       '--socket-timeout',
-      '15',
+      '10',
       '--retries',
       '1',
       '--extractor-retries',
@@ -6743,7 +6974,11 @@ async function resolveViaYtDlp(source, inputUrl, timeoutMs, options = {}) {
     options.cookiesPath !== undefined
       ? options.cookiesPath
       : cookiesForPlatform(source);
-  const key = `${source}:${inputUrl}:${cookiesPath}`;
+  // Cache key deliberately excludes the cookie snapshot path: with several
+  // uploaded accounts the pick is random per run, and including it would
+  // slash the hit rate. A cached success is reusable regardless of which
+  // account produced it — download tokens keep their own snapshot path.
+  const key = `${source}:${inputUrl}:${options.engine || ''}`;
   const cached = getYtDlpCache(key);
   if (cached) return cached;
 
@@ -7459,7 +7694,11 @@ async function handleYtDlpMedia(req, res, requestUrl) {
   }
   // Boxland hands us separate video/audio files, so the merge path runs
   // ffmpeg directly and does not need yt-dlp.
-  if (entry.kind === 'boxland-merge') {
+  if (
+    entry.kind === 'boxland-merge' ||
+    entry.kind === 'direct-merge' ||
+    entry.kind === 'hls-remux'
+  ) {
     return handleYtDlpMergedMedia(req, res, requestUrl, entry);
   }
   if (!YT_DLP_PATH) {
@@ -7708,6 +7947,15 @@ async function handleYtDlpMergedMedia(req, res, requestUrl, entry) {
 
   const isBoxlandMerge =
     entry.kind === 'boxland-merge' || entry.kind === 'direct-merge';
+  const isHlsRemux = entry.kind === 'hls-remux';
+  const hlsRemuxUrl = isHlsRemux ? normalizeMediaUrl(entry.directVideoUrl) : null;
+  if (isHlsRemux && (!hlsRemuxUrl || !FFMPEG_AVAILABLE || !isPinterestCdnHost(new URL(hlsRemuxUrl).hostname))) {
+    cleanup();
+    throw new ApiError(
+      502,
+      'Could not prepare this video with audio. Try again in a moment.'
+    );
+  }
   // Direct-merge entries carry direct, already allow-listed download URLs.
   // Re-validate them here so a stored token can never point ffmpeg at an
   // arbitrary host.
@@ -7813,7 +8061,78 @@ async function handleYtDlpMergedMedia(req, res, requestUrl, entry) {
     });
 
   let merged = false;
-  if (isBoxlandMerge) {
+  if (isHlsRemux) {
+    // Pinterest HLS-only video: resolve the master playlist to its single
+    // fragmented-MP4 media files (ffmpeg's HLS demuxer mishandles their
+    // byte ranges) and remux those; fall back to feeding the .m3u8 itself.
+    const headerArg = `User-Agent: ${DESKTOP_UA}\r\nReferer: https://www.pinterest.com/\r\n`;
+    let resolvedFiles = null;
+    try {
+      resolvedFiles = await resolvePinterestHlsFiles(hlsRemuxUrl);
+    } catch (resolveError) {
+      console.warn(
+        '[media-merge] pinterest HLS resolve failed, trying direct playlist:',
+        String((resolveError && resolveError.message) || '').slice(0, 200)
+      );
+    }
+    if (resolvedFiles && resolvedFiles.videoUrl && !clientGone) {
+      const fileArgs = [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-y',
+        '-headers',
+        headerArg,
+        '-i',
+        resolvedFiles.videoUrl,
+      ];
+      if (resolvedFiles.audioUrl) fileArgs.push('-i', resolvedFiles.audioUrl);
+      fileArgs.push(
+        '-map',
+        '0:v:0',
+        '-map',
+        resolvedFiles.audioUrl ? '1:a:0' : '0:a?',
+        '-c',
+        'copy',
+        '-f',
+        'mp4',
+        tempFile
+      );
+      merged = await attemptMerge(
+        FFMPEG_PATH,
+        fileArgs,
+        '[media-merge] remuxing pinterest video files with ffmpeg'
+      );
+    }
+    if (!merged && !clientGone) {
+      await fsp.unlink(tempFile).catch(() => {});
+      merged = await attemptMerge(
+        FFMPEG_PATH,
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-y',
+          '-headers',
+          headerArg,
+          '-i',
+          hlsRemuxUrl,
+          '-map',
+          '0:v:0',
+          '-map',
+          '0:a?',
+          '-c',
+          'copy',
+          '-bsf:a',
+          'aac_adtstoasc',
+          '-f',
+          'mp4',
+          tempFile,
+        ],
+        '[media-merge] remuxing pinterest HLS video with ffmpeg'
+      );
+    }
+  } else if (isBoxlandMerge) {
     merged = await attemptMerge(
       FFMPEG_PATH,
       [
@@ -9067,9 +9386,9 @@ function start() {
     } / page scraper -> boxland -> yt-dlp`
   );
   console.log(
-    `  instagram/threads: omnidl ${
+    `  instagram: omnidl ${
       OMNIDL_ENABLED ? 'on' : 'off'
-    } (cookies) -> API -> yt-dlp | threads API ${
+    } (cookies) -> boxland -> yt-dlp | threads: api -> omnidl -> yt-dlp | threads API ${
       THREADS_API_ENABLED && THREADS_API_URL ? 'on' : 'off'
     } | vk: yt-dlp | vimeo/dailymotion: own API -> yt-dlp fallback`
   );
@@ -9289,6 +9608,8 @@ module.exports = {
   pickDailymotionVariant,
   parseDailymotionVariant,
   handleDailymotionMedia,
+  hlsSegmentFileUrls,
+  resolvePinterestHlsFiles,
   adminSettingsView,
   adminSetting,
   adminOriginOk,
