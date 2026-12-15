@@ -614,6 +614,7 @@ function adminSetting(key) {
 
 // Numeric settings editable from the panel, with their clamp bounds.
 const NUMBER_SETTINGS = {
+  BTCH_API_TIMEOUT_MS: [3000, 30000],
   YT_DLP_TIMEOUT_MS: [5000, 180000],
   THREADS_YTDLP_TIMEOUT_MS: [5000, 60000],
   GALLERY_DL_TIMEOUT_MS: [5000, 120000],
@@ -708,6 +709,12 @@ function applyAdminSettings() {
     BOXLAND_ENABLED &&
     BOXLAND_API_KEYS.length > 0 &&
     BOXLAND_API_BASES.length > 0;
+
+  BTCH_API_ENABLED = settingEnabled('BTCH_API_ENABLED');
+  BTCH_API_BASE_URL = normalizeBtchBaseUrl(
+    adminSetting('BTCH_API_BASE_URL') || 'https://backend1.tioo.eu.org'
+  );
+  BTCH_API_TIMEOUT_MS = boundedSettingNumber('BTCH_API_TIMEOUT_MS', BTCH_API_TIMEOUT_MS);
 
   THREADS_API_ENABLED = settingEnabled('THREADS_API_ENABLED');
   THREADS_API_URL = normalizeThreadsApiUrl(
@@ -861,6 +868,9 @@ const MEDIA_SUFFIXES = [
   'cdninstagram.com',
   // Free Threads API relay (may hand back its own download URL)
   'tioo.eu.org',
+  // btch-downloader API tokenized media relay (Instagram/Facebook racers).
+  // Every redirect hop is re-validated by /api/media.
+  'rapidcdn.app',
   // VK video and cover CDNs
   'okcdn.ru',
   'userapi.com',
@@ -3324,31 +3334,8 @@ const PLATFORM_ERROR_MESSAGES = {
     'Could not read this Dailymotion video. It may be private, deleted, or region-locked.',
 };
 
-async function resolveYtDlpOnly(info, label, message, timeoutMs) {
-  maybePruneMergedTempFiles();
-  const started = Date.now();
-  try {
-    const data = await resolveViaYtDlp(
-      info.platform,
-      info.normalizedUrl,
-      timeoutMs
-    );
-    console.log(
-      `[${label}] provider=ytdlp status=success durationMs=${
-        Date.now() - started
-      }`
-    );
-    return data;
-  } catch (error) {
-    console.warn(
-      `[${label}] provider=ytdlp status=failed durationMs=${
-        Date.now() - started
-      }:`,
-      String((error && error.message) || '').slice(0, 200)
-    );
-    throw new ApiError(502, message, 'NO_MEDIA');
-  }
-}
+/* (resolveYtDlpOnly was removed: VK now races scraping vs yt-dlp, and
+   every other yt-dlp-only caller has its own multi-stage resolver.) */
 
 // Boxland-first platforms: try every configured Boxland key/endpoint
 // (round-robin starting key), then fall back to yt-dlp + ffmpeg.
@@ -3404,7 +3391,7 @@ async function resolveBoxlandThenYtDlp(info, message, timeoutMs) {
 // We keep that order, then add a direct Pinterest page/CDN scrape, Boxland and
 // finally yt-dlp. gallery-dl is optional: when it is not installed the page
 // scrape takes over immediately.
-const PINTEREST_RESOLVER_ORDER = ['omnidl', 'pinterest', 'boxland', 'ytdlp'];
+const PINTEREST_RESOLVER_ORDER = ['omnidl+btch', 'pinterest', 'boxland', 'ytdlp'];
 
 function defaultGalleryDlPath() {
   const explicit = String(process.env.GALLERY_DL_PATH || '').trim();
@@ -3664,12 +3651,12 @@ function hlsRemuxToken(hlsUrl, info, filename) {
   };
 }
 
-async function fetchPinterestHlsText(url) {
+async function fetchPinterestHlsText(url, referer = 'https://www.pinterest.com/') {
   const res = await fetch(url, {
     headers: {
       'user-agent': DESKTOP_UA,
       accept: '*/*',
-      referer: 'https://www.pinterest.com/',
+      referer,
     },
     signal: AbortSignal.timeout(15_000),
   });
@@ -3714,16 +3701,20 @@ function hlsSegmentFileUrls(playlistText, baseUrl) {
 // mishandles those ranges, so resolve the master playlist to the underlying
 // media file URLs and remux those directly. Returns null for classic
 // multi-file HLS (caller falls back to feeding the .m3u8 to ffmpeg).
-async function resolvePinterestHlsFiles(masterUrl) {
-  const master = await fetchPinterestHlsText(masterUrl);
+async function resolvePinterestHlsFiles(masterUrl, platform = 'pinterest') {
+  const referer =
+    platform === 'vk' ? 'https://vk.com/' : 'https://www.pinterest.com/';
+  const hostAllowed = (hostname) =>
+    platform === 'vk' ? isVkCdnHost(hostname) : isPinterestCdnHost(hostname);
+  const master = await fetchPinterestHlsText(masterUrl, referer);
   const variants = parseDailymotionMaster(master, masterUrl);
   if (!variants.length) return null;
   const best = variants.reduce((winner, variant) =>
     (variant.bandwidth || 0) > (winner.bandwidth || 0) ? variant : winner
   );
-  const variantText = await fetchPinterestHlsText(best.url);
+  const variantText = await fetchPinterestHlsText(best.url, referer);
   const videoFiles = hlsSegmentFileUrls(variantText, best.url).filter(
-    (url) => normalizeMediaUrl(url) && isPinterestCdnHost(new URL(url).hostname)
+    (url) => normalizeMediaUrl(url) && hostAllowed(new URL(url).hostname)
   );
   if (videoFiles.length !== 1) return null;
 
@@ -3734,10 +3725,9 @@ async function resolvePinterestHlsFiles(masterUrl) {
   if (audioMatch) {
     try {
       const audioPlaylistUrl = new URL(audioMatch[1], masterUrl).href;
-      const audioText = await fetchPinterestHlsText(audioPlaylistUrl);
+      const audioText = await fetchPinterestHlsText(audioPlaylistUrl, referer);
       const audioFiles = hlsSegmentFileUrls(audioText, audioPlaylistUrl).filter(
-        (url) =>
-          normalizeMediaUrl(url) && isPinterestCdnHost(new URL(url).hostname)
+        (url) => normalizeMediaUrl(url) && hostAllowed(new URL(url).hostname)
       );
       if (audioFiles.length === 1) audioUrl = audioFiles[0];
     } catch {
@@ -4359,13 +4349,37 @@ function runGalleryDl(inputUrl, timeoutMs, options = {}) {
     let stdout = '';
     let stderr = '';
     let settled = false;
+    const onAbort = () => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+      const error = new Error('gallery-dl aborted');
+      error.code = 'ABORTED';
+      finish(error);
+    };
     const finish = (error, rows) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (options.signal) {
+        try {
+          options.signal.removeEventListener('abort', onAbort);
+        } catch {
+          /* older signal impls */
+        }
+      }
       if (error) reject(error);
       else resolve(rows);
     };
+    if (options.signal) {
+      if (options.signal.aborted) {
+        onAbort();
+        return;
+      }
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
     const timer = setTimeout(() => {
       try {
         child.kill('SIGKILL');
@@ -4411,7 +4425,7 @@ function runGalleryDl(inputUrl, timeoutMs, options = {}) {
   });
 }
 
-async function resolveViaGalleryDl(info) {
+async function resolveViaGalleryDl(info, options = {}) {
   if (!GALLERY_DL_ENABLED || galleryDlUnavailable) return null;
   if (!info || info.platform !== 'pinterest') return null;
   if (galleryDlInFlight >= GALLERY_DL_MAX_CONCURRENT) {
@@ -4424,7 +4438,8 @@ async function resolveViaGalleryDl(info) {
   try {
     const rows = await runGalleryDl(
       info.normalizedUrl,
-      GALLERY_DL_TIMEOUT_MS
+      GALLERY_DL_TIMEOUT_MS,
+      { signal: options.signal }
     );
     const data = mapGalleryDlRows(rows, info);
     if (data) {
@@ -4442,6 +4457,7 @@ async function resolveViaGalleryDl(info) {
     }
     return data;
   } catch (error) {
+    if (options.signal && options.signal.aborted) return null;
     if (error && error.code === 'ENOENT') {
       galleryDlUnavailable = true;
       console.warn(
@@ -4530,7 +4546,8 @@ async function resolveViaPinterestPage(info) {
 // track through ffmpeg (yt-dlp token merge, or a direct-merge token for
 // gallery-dl rows) instead of being returned mute.
 let OMNIDL_ENABLED = !envDisabled(process.env.OMNIDL_ENABLED);
-const INSTAGRAM_RESOLVER_ORDER = ['omnidl', 'boxland', 'ytdlp'];
+const INSTAGRAM_RESOLVER_ORDER = ['omnidl+btch', 'boxland', 'ytdlp'];
+const FACEBOOK_RESOLVER_ORDER = ['omnidl+btch', 'boxland', 'ytdlp'];
 const THREADS_RESOLVER_ORDER = ['threads-api', 'omnidl', 'ytdlp'];
 const OMNI_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'];
 const OMNI_AUDIO_EXTENSIONS = ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac'];
@@ -4921,23 +4938,30 @@ function mapOmniYtDlpInfo(json, info, options = {}) {
 
 async function resolveViaOmniDl(info, options = {}) {
   if (!OMNIDL_ENABLED) return null;
-  if (!info || (info.platform !== 'instagram' && info.platform !== 'threads')) {
+  if (
+    !info ||
+    !['instagram', 'threads', 'facebook'].includes(info.platform)
+  ) {
     return null;
   }
+  if (options.signal && options.signal.aborted) return null;
   const label = `${info.platform}-resolve`;
   const cookiesPath = cookiesForPlatform(info.platform);
 
-  // Stage 1 (Instagram only): gallery-dl, OmniDL's galleryMetadata.
-  // Reels are skipped: gallery-dl only delegates them back to yt-dlp via a
-  // `ytdl:` pseudo-URL, so running it first just adds seconds before the
-  // yt-dlp stage that actually resolves them. Photo/carousel posts keep
-  // the fast gallery-dl path. Its timeout is capped so a slow gallery-dl
-  // run can never starve the yt-dlp stage for long.
+  // Stage 1 (Instagram/Facebook): gallery-dl, OmniDL's galleryMetadata.
+  // Instagram reels are skipped: gallery-dl only delegates them back to
+  // yt-dlp via a `ytdl:` pseudo-URL, so running it first just adds seconds
+  // before the yt-dlp stage that actually resolves them. Photo/carousel
+  // posts keep the fast gallery-dl path. Its timeout is capped so a slow
+  // gallery-dl run can never starve the yt-dlp stage for long.
   if (
-    info.platform === 'instagram' &&
-    info.mediaType !== 'reel' &&
-    GALLERY_DL_ENABLED &&
-    !galleryDlUnavailable
+    (info.platform === 'instagram' &&
+      info.mediaType !== 'reel' &&
+      GALLERY_DL_ENABLED &&
+      !galleryDlUnavailable) ||
+    (info.platform === 'facebook' &&
+      GALLERY_DL_ENABLED &&
+      !galleryDlUnavailable)
   ) {
     if (galleryDlInFlight >= GALLERY_DL_MAX_CONCURRENT) {
       console.warn(`[${label}] provider=omnidl-gallery status=busy`);
@@ -4948,7 +4972,7 @@ async function resolveViaOmniDl(info, options = {}) {
         const rows = await runGalleryDl(
           info.normalizedUrl,
           Math.min(GALLERY_DL_TIMEOUT_MS, 12_000),
-          { cookiesPath }
+          { cookiesPath, signal: options.signal }
         );
         const data = mapOmniGalleryRows(rows, info);
         if (data && !isSilentVideoData(data)) {
@@ -4965,6 +4989,7 @@ async function resolveViaOmniDl(info, options = {}) {
           }`
         );
       } catch (error) {
+        if (options.signal && options.signal.aborted) return null;
         if (error && error.code === 'ENOENT') galleryDlUnavailable = true;
         console.warn(
           `[${label}] provider=omnidl-gallery status=failed durationMs=${
@@ -4984,7 +5009,7 @@ async function resolveViaOmniDl(info, options = {}) {
     const json = await runYtDlp(
       info.normalizedUrl,
       options.timeoutMs || YT_DLP_TIMEOUT_MS,
-      { cookiesPath, omni: true, platform: info.platform }
+      { cookiesPath, omni: true, platform: info.platform, signal: options.signal }
     );
     const data = mapOmniYtDlpInfo(json, info, { cookiesPath });
     if (data && !isSilentVideoData(data)) {
@@ -5002,6 +5027,7 @@ async function resolveViaOmniDl(info, options = {}) {
     );
     return null;
   } catch (error) {
+    if (options.signal && options.signal.aborted) return null;
     console.warn(
       `[${label}] provider=omnidl-ytdlp status=failed durationMs=${
         Date.now() - started
@@ -5012,11 +5038,470 @@ async function resolveViaOmniDl(info, options = {}) {
   }
 }
 
+/* --- btch-downloader API (Instagram/Facebook racers) ------------------ */
+
+// Free keyless API at backend1.tioo.eu.org: GET /igdl?url=<post> for
+// Instagram and GET /fbdown?url=<post> for Facebook. For Instagram and
+// Facebook this runs **in parallel** with the OmniDL backend: whichever
+// returns usable media first wins and the loser is aborted. Their media
+// links are tokenized rapidcdn.app URLs (allow-listed; every redirect hop
+// is re-validated by /api/media).
+let BTCH_API_ENABLED = !envDisabled(process.env.BTCH_API_ENABLED);
+let BTCH_API_TIMEOUT_MS = boundedEnvNumber(
+  'BTCH_API_TIMEOUT_MS',
+  12_000,
+  3_000,
+  30_000
+);
+function normalizeBtchBaseUrl(rawValue) {
+  const normalized = normalizeThreadsApiUrl(rawValue);
+  return normalized ? normalized.replace(/\/+$/, '') : '';
+}
+let BTCH_API_BASE_URL = normalizeBtchBaseUrl(
+  process.env.BTCH_API_BASE_URL || 'https://backend1.tioo.eu.org'
+);
+
+function btchMediaExt(url) {
+  // rapidcdn links carry the original URL inside a JWT query token; decode
+  // it just to learn the media extension (the token URL itself is used).
+  try {
+    const parsed = new URL(String(url || ''));
+    const token = parsed.searchParams.get('token') || '';
+    const payload = token.split('.')[1];
+    if (payload) {
+      const inner = JSON.parse(
+        Buffer.from(payload.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
+      );
+      const innerUrl = inner && (inner.url || inner.u);
+      if (innerUrl) {
+        return extensionWithoutDot(extensionFromUrl(innerUrl, ''), '');
+      }
+    }
+  } catch {
+    /* fall through */
+  }
+  return extensionWithoutDot(extensionFromUrl(url, ''), '');
+}
+
+function mapBtchInstagramPayload(payload, info) {
+  const items = (Array.isArray(payload) ? payload : [payload]).filter(
+    (item) => item && typeof item === 'object' && item.status !== false
+  );
+  const media = [];
+  for (const item of items) {
+    const raw =
+      item.url || item.download_url || item.video_url || item.download;
+    const url = normalizeMediaUrl(raw);
+    if (!url) continue;
+    const ext = btchMediaExt(url);
+    const isVideo =
+      ['reel', 'video'].includes(info.mediaType) ||
+      ['mp4', 'webm', 'mov', 'm4v'].includes(ext);
+    media.push({
+      kind: isVideo ? 'video' : 'image',
+      url,
+      directUrl: url,
+      ext: isVideo ? 'mp4' : ext || 'jpg',
+      width: Number(item.width) || 0,
+      height: Number(item.height) || 0,
+      duration: pinterestDurationSeconds(item.duration),
+      thumbnail: normalizeMediaUrl(item.thumbnail),
+      hasAudio: true,
+    });
+  }
+  if (!media.length) return null;
+  const first = items[0] || {};
+  const creator = String(first.creator || '').replace(/^@/, '').trim();
+  const built = buildOmniMedia(info, media, {
+    username: creator,
+    title: first.title || first.caption,
+    description: first.caption,
+  });
+  if (built) built.engine = 'btch-igdl';
+  return built;
+}
+
+function mapBtchFacebookPayload(payload, info) {
+  if (!payload || typeof payload !== 'object' || payload.status === false) {
+    return null;
+  }
+  const candidates = [];
+  const add = (raw, quality) => {
+    const url = normalizeMediaUrl(raw);
+    if (url && !candidates.some((c) => c.url === url)) {
+      candidates.push({ url, quality });
+    }
+  };
+  add(payload.HD || payload.hd, 'HD');
+  add(payload.Normal_video || payload.normal_video || payload.normal, 'Normal');
+  add(payload.url || payload.video || payload.download_url || payload.download, 'MP4');
+  if (!candidates.length) return null;
+
+  const qualities = candidates.map((candidate) => ({
+    quality: candidate.quality,
+    url: mediaProxy(candidate.url),
+    download: proxiedMedia(candidate.url, 'facebook-video.mp4'),
+  }));
+  const authorName = (() => {
+    try {
+      const segment = new URL(info.normalizedUrl).pathname
+        .split('/')
+        .filter(Boolean)[0];
+      const reserved = ['watch', 'reel', 'share', 'videos', 'video.php', 'groups', 'profile.php'];
+      return segment && !reserved.includes(segment.toLowerCase())
+        ? decodeURIComponent(segment)
+        : '';
+    } catch {
+      return '';
+    }
+  })();
+  const built = buildOmniMedia(
+    info,
+    [
+      {
+        kind: 'video',
+        url: candidates[0].url,
+        directUrl: candidates[0].url,
+        ext: 'mp4',
+        width: 0,
+        height: 0,
+        duration: pinterestDurationSeconds(payload.duration),
+        thumbnail: normalizeMediaUrl(payload.thumbnail),
+        hasAudio: true,
+        qualities,
+      },
+    ],
+    { username: authorName, title: payload.title }
+  );
+  if (built) built.engine = 'btch-fbdown';
+  return built;
+}
+
+function mapBtchPinterestPayload(payload, info) {
+  const result =
+    payload && typeof payload === 'object' ? payload.result || payload : null;
+  if (!result || typeof result !== 'object') return null;
+  if (payload.status === false || payload.success === false) return null;
+
+  const author = pinterestAuthorFrom(
+    result.user && typeof result.user === 'object'
+      ? {
+          username: result.user.username,
+          full_name: result.user.full_name,
+          image_xlarge_url: result.user.avatar_url,
+        }
+      : null,
+    info
+  );
+  const titleParts = pinterestTitleFrom({
+    title: result.title,
+    description: result.description,
+  });
+  const posterUrl = normalizeMediaUrl(
+    result.image ||
+      (result.images && result.images.orig && result.images.orig.url)
+  );
+  const images = posterUrl ? [posterUrl] : [];
+
+  const videos = [];
+  const addVideo = (rawUrl, entry = {}) => {
+    const url = normalizeMediaUrl(rawUrl);
+    if (!url) return;
+    if (isHlsUrl(url)) {
+      // HLS through the ffmpeg remux token (pinimg hosts only).
+      const filename = mediaFilename(
+        author.username,
+        String(result.id || info.mediaId || 'pin'),
+        '',
+        'mp4'
+      );
+      const remux = hlsRemuxToken(url, info, filename);
+      if (remux) {
+        videos.push({
+          url: remux.url,
+          download: remux.download,
+          preset: true,
+          ext: 'mp4',
+          width: Number(entry.width) || 0,
+          height: Number(entry.height) || 0,
+          duration: pinterestDurationSeconds(entry.duration),
+          thumbnail: posterUrl,
+        });
+      }
+      return;
+    }
+    videos.push({
+      url,
+      ext: extensionWithoutDot(extensionFromUrl(url, ''), 'mp4') || 'mp4',
+      width: Number(entry.width) || 0,
+      height: Number(entry.height) || 0,
+      duration: pinterestDurationSeconds(entry.duration),
+      thumbnail: posterUrl,
+    });
+  };
+  addVideo(result.video_url);
+  const videoList =
+    result.videos && typeof result.videos === 'object'
+      ? result.videos.video_list || result.videos
+      : null;
+  if (videoList && typeof videoList === 'object') {
+    const entries = Array.isArray(videoList)
+      ? videoList
+      : Object.values(videoList);
+    // Progressive MP4 first, then any HLS (remuxed via token above).
+    const progressive = entries.find(
+      (entry) => entry && entry.url && !isHlsUrl(String(entry.url))
+    );
+    if (progressive) addVideo(progressive.url, progressive);
+    else {
+      const hls = entries.find(
+        (entry) => entry && entry.url && isHlsUrl(String(entry.url))
+      );
+      if (hls) addVideo(hls.url, hls);
+    }
+  }
+
+  if (!videos.length && !images.length) return null;
+  return buildPinterestMedia(info, {
+    engine: 'btch-pinterest',
+    id: String(result.id || info.mediaId || ''),
+    title: titleParts.title,
+    description: titleParts.description,
+    createdAt: null,
+    duration: videos[0] ? videos[0].duration : null,
+    author,
+    stats: { plays: 0, likes: 0, comments: 0, shares: 0 },
+    coverUrl: posterUrl,
+    videos,
+    images,
+    permalink: info.normalizedUrl,
+  });
+}
+
+async function resolveViaBtchApi(info, options = {}) {
+  if (!BTCH_API_ENABLED || !BTCH_API_BASE_URL) return null;
+  if (
+    !info ||
+    !['instagram', 'facebook', 'pinterest'].includes(info.platform)
+  ) {
+    return null;
+  }
+  if (options.signal && options.signal.aborted) return null;
+  const label = `${info.platform}-resolve`;
+  const pathName =
+    info.platform === 'instagram'
+      ? '/igdl'
+      : info.platform === 'facebook'
+        ? '/fbdown'
+        : '/pinterest';
+  const provider =
+    info.platform === 'instagram'
+      ? 'btch-igdl'
+      : info.platform === 'facebook'
+        ? 'btch-fbdown'
+        : 'btch-pinterest';
+  const started = Date.now();
+  const timeoutSignal = AbortSignal.timeout(BTCH_API_TIMEOUT_MS);
+  const signal =
+    options.signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : timeoutSignal;
+  try {
+    const endpoint =
+      BTCH_API_BASE_URL + pathName + '?url=' + encodeURIComponent(info.normalizedUrl);
+    const res = await fetch(endpoint, {
+      headers: { accept: 'application/json, text/plain, */*', 'user-agent': DESKTOP_UA },
+      redirect: 'error',
+      signal,
+    });
+    const length = Number(res.headers.get('content-length') || 0);
+    if (length > 2 * 1024 * 1024) return null;
+    const text = await res.text();
+    if (text.length > 2 * 1024 * 1024 || !res.ok) {
+      console.warn(
+        `[${label}] provider=${provider} status=${res.status} durationMs=${Date.now() - started}`
+      );
+      return null;
+    }
+    let payload = null;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      console.warn(`[${label}] provider=${provider} status=invalid_json`);
+      return null;
+    }
+    const data =
+      info.platform === 'instagram'
+        ? mapBtchInstagramPayload(payload, info)
+        : info.platform === 'facebook'
+          ? mapBtchFacebookPayload(payload, info)
+          : mapBtchPinterestPayload(payload, info);
+    if (!data) {
+      console.warn(
+        `[${label}] provider=${provider} status=no_media durationMs=${Date.now() - started}`
+      );
+      return null;
+    }
+    console.log(
+      `[${label}] provider=${provider} status=success type=${data.type} durationMs=${Date.now() - started}`
+    );
+    return data;
+  } catch (error) {
+    if (options.signal && options.signal.aborted) return null;
+    console.warn(
+      `[${label}] provider=${provider} status=failed durationMs=${
+        Date.now() - started
+      }:`,
+      String((error && error.message) || '').slice(0, 160)
+    );
+    return null;
+  }
+}
+
+// Run resolvers concurrently; the first usable result wins and the others
+// are aborted through their AbortSignals. Resolves null when all fail.
+async function raceResolvers(label, racers) {
+  if (!racers.length) return null;
+  if (racers.length === 1) {
+    const only = await racers[0].run(new AbortController().signal);
+    return only || null;
+  }
+  const controllers = racers.map(() => new AbortController());
+  const winner = await new Promise((resolve) => {
+    let pending = racers.length;
+    let done = false;
+    racers.forEach((racer, index) => {
+      Promise.resolve()
+        .then(() => racer.run(controllers[index].signal))
+        .then((data) => {
+          if (done) return;
+          if (data) {
+            done = true;
+            controllers.forEach((controller, other) => {
+              if (other !== index) controller.abort();
+            });
+            resolve({ data, name: racer.name });
+          } else if (--pending === 0) {
+            resolve(null);
+          }
+        })
+        .catch(() => {
+          if (done) return;
+          if (--pending === 0) resolve(null);
+        });
+    });
+  });
+  if (winner) {
+    console.log(`[${label}] race winner=${winner.name}`);
+    return winner.data;
+  }
+  return null;
+}
+
+// Pinterest race with type preference: btch's /pinterest returns only the
+// poster image for (HLS-only) video pins, so a photo result must not beat
+// an OmniDL video that is about to arrive. A video from either side wins
+// immediately (loser aborted); a photo result is held and only returned
+// once the other side has also finished (with a photo, or nothing).
+async function racePinterestResolvers(info) {
+  const racers = [
+    {
+      name: 'omnidl',
+      run: (signal) => resolveViaGalleryDl(info, { signal }),
+    },
+  ];
+  if (BTCH_API_ENABLED && BTCH_API_BASE_URL) {
+    racers.push({
+      name: 'btch-pinterest',
+      run: (signal) => resolveViaBtchApi(info, { signal }),
+    });
+  }
+  if (racers.length === 1) {
+    const only = await racers[0].run(new AbortController().signal);
+    return only || null;
+  }
+  const controllers = racers.map(() => new AbortController());
+  return new Promise((resolve) => {
+    let pending = racers.length;
+    let done = false;
+    let heldPhotos = null;
+    const finish = (data, winnerName) => {
+      if (done) return;
+      done = true;
+      controllers.forEach((controller) => controller.abort());
+      if (data) {
+        console.log(`[pinterest-resolve] race winner=${winnerName} type=${data.type}`);
+      }
+      resolve(data || null);
+    };
+    racers.forEach((racer, index) => {
+      Promise.resolve()
+        .then(() => racer.run(controllers[index].signal))
+        .then((data) => {
+          if (done) return;
+          if (data && data.type === 'video') {
+            finish(data, racer.name);
+            return;
+          }
+          if (data && data.type === 'photos' && !heldPhotos) {
+            heldPhotos = { data, name: racer.name };
+          }
+          pending -= 1;
+          if (pending === 0) {
+            finish(
+              heldPhotos ? heldPhotos.data : null,
+              heldPhotos ? heldPhotos.name : null
+            );
+          }
+        })
+        .catch(() => {
+          if (done) return;
+          pending -= 1;
+          if (pending === 0) {
+            finish(
+              heldPhotos ? heldPhotos.data : null,
+              heldPhotos ? heldPhotos.name : null
+            );
+          }
+        });
+    });
+  });
+}
+
 async function resolveTikTokMedia(info) {
   return resolveBoxlandThenYtDlp(info, PLATFORM_ERROR_MESSAGES.tiktok);
 }
 
 async function resolveFacebookMedia(info) {
+  maybePruneMergedTempFiles();
+  const label = 'facebook-resolve';
+
+  // 1. Race: OmniDL backend (gallery-dl for photos, yt-dlp for videos)
+  //    against the btch /fbdown API. Both run at the same time; whichever
+  //    returns usable media first wins and the other is aborted.
+  const racers = [
+    {
+      name: 'omnidl',
+      run: (signal) => resolveViaOmniDl(info, { signal }),
+    },
+  ];
+  if (BTCH_API_ENABLED && BTCH_API_BASE_URL) {
+    racers.push({
+      name: 'btch-fbdown',
+      run: (signal) => resolveViaBtchApi(info, { signal }),
+    });
+  }
+  try {
+    const raced = await raceResolvers(label, racers);
+    if (raced && !isSilentVideoData(raced)) return raced;
+  } catch (error) {
+    console.warn(
+      `[${label}] provider=race-omnidl+btch status=failed:`,
+      String((error && error.message) || '').slice(0, 200)
+    );
+  }
+
+  // 2. Boxland (key rotation + daily cap), then yt-dlp + ffmpeg.
   return resolveBoxlandThenYtDlp(info, PLATFORM_ERROR_MESSAGES.facebook);
 }
 
@@ -5025,10 +5510,19 @@ async function resolvePinterestMedia(info) {
   const started = Date.now();
   const label = 'pinterest-resolve';
 
-  // 1. OmniDL backend: gallery-dl first (the same pipeline OmniDL uses for
-  //    Pinterest), then its direct-media mapping.
-  const omnidl = await resolveViaGalleryDl(info);
-  if (omnidl) return omnidl;
+  // 1. Race: OmniDL gallery-dl (the same pipeline OmniDL uses for
+  //    Pinterest) against the btch /pinterest API. A video from either side
+  //    wins immediately; btch photo results (it returns only the poster for
+  //    HLS video pins) are held until OmniDL confirms the pin type.
+  try {
+    const raced = await racePinterestResolvers(info);
+    if (raced) return raced;
+  } catch (error) {
+    console.warn(
+      `[${label}] provider=race-omnidl+btch status=failed:`,
+      String((error && error.message) || '').slice(0, 200)
+    );
+  }
 
   // 2. Pinterest page + CDN scrape: reads the public pin payload (JSON-LD,
   //    __PWS_INITIAL_PROPS__, og tags) and uses the direct pinimg.com files.
@@ -5071,8 +5565,209 @@ async function resolvePinterestMedia(info) {
   }
 }
 
+/* --- VK: al_video.php scraping raced against yt-dlp -------------------- */
+
+// VK's own player endpoint embeds signed HLS playlist URLs in its payload —
+// the same data yt-dlp's VK extractor parses, but yt-dlp spends 30-45s on
+// retries/challenges where one direct request takes ~1-2s. Both run in
+// parallel; first usable result wins and the loser is aborted. The signed
+// URLs are IP-bound, so the download token remuxes them server-side via
+// ffmpeg (the hls-remux path), never handing them to the browser raw.
+const VK_RESOLVER_ORDER = ['vk-scrape', 'ytdlp'];
+
+function vkVideoIdFromUrl(value) {
+  let url;
+  try {
+    url = new URL(String(value || ''));
+  } catch {
+    return null;
+  }
+  const pathMatch = url.pathname.match(/\/(?:video|clip)(-?\d+)_(\d+)/i);
+  if (pathMatch) return `${pathMatch[1]}_${pathMatch[2]}`;
+  const oid = url.searchParams.get('oid');
+  const id = url.searchParams.get('id');
+  if (oid && id && /^-?\d+$/.test(oid) && /^\d+$/.test(id)) {
+    return `${oid}_${id}`;
+  }
+  const zMatch = String(url.searchParams.get('z') || '').match(
+    /(?:video|clip)(-?\d+)_(\d+)/
+  );
+  if (zMatch) return `${zMatch[1]}_${zMatch[2]}`;
+  return null;
+}
+
+function extractVkHlsUrl(text) {
+  const unescaped = String(text || '')
+    .replace(/\\\//g, '/')
+    .replace(/\\u0026/g, '&')
+    .replace(/&amp;/g, '&');
+  for (const key of ['hls_fmp4', 'hls']) {
+    const match = unescaped.match(
+      new RegExp(`"${key}"\\s*:\\s*"([^"]+)"`)
+    );
+    if (match && match[1]) return match[1];
+  }
+  return null;
+}
+
+function vkPayloadField(text, key) {
+  const match = String(text || '').match(
+    new RegExp(`"${key}"\\s*:\\s*("[^"]*"|[0-9]+)`)
+  );
+  if (!match) return null;
+  const raw = match[1];
+  if (raw.startsWith('"')) {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return raw.slice(1, -1);
+    }
+  }
+  return Number(raw);
+}
+
+async function resolveViaVkScrape(info, options = {}) {
+  if (!FFMPEG_AVAILABLE) return null;
+  if (!info || info.platform !== 'vk') return null;
+  if (options.signal && options.signal.aborted) return null;
+  const videoId = vkVideoIdFromUrl(info.normalizedUrl);
+  if (!videoId) return null;
+
+  const started = Date.now();
+  const timeoutSignal = AbortSignal.timeout(15_000);
+  const signal =
+    options.signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : timeoutSignal;
+  try {
+    const endpoint =
+      'https://vk.com/al_video.php?act=show&al=1&video=' +
+      encodeURIComponent(videoId);
+    const res = await fetch(endpoint, {
+      headers: {
+        'user-agent': DESKTOP_UA,
+        accept: 'text/html,application/xhtml+xml,*/*',
+        'accept-language': 'en-US,en;q=0.9',
+        referer: info.normalizedUrl,
+      },
+      redirect: 'error',
+      signal,
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (!text || text.length > 4 * 1024 * 1024) return null;
+
+    const hlsUrl = normalizeMediaUrl(extractVkHlsUrl(text));
+    if (!hlsUrl || !isVkCdnHost(new URL(hlsUrl).hostname)) {
+      console.warn(
+        `[vk-resolve] provider=vk-scrape status=no_hls durationMs=${Date.now() - started}`
+      );
+      return null;
+    }
+    const filename = mediaFilename('vk', videoId, '', 'mp4');
+    const token = storeYtDlpMedia({
+      kind: 'hls-remux',
+      platform: 'vk',
+      cookiesPath: '',
+      directVideoUrl: hlsUrl,
+      inputUrl: info.normalizedUrl,
+      filename,
+      ext: 'mp4',
+    });
+    const tokenUrl = `/api/ytdlp/media?t=${token}`;
+    const tokenDownload = `${tokenUrl}&dl=1&fn=${encodeURIComponent(filename)}`;
+    const title = cleanVideoText(vkPayloadField(text, 'title'));
+    const owner = cleanVideoText(vkPayloadField(text, 'owner_name'));
+    const duration = Number(vkPayloadField(text, 'duration')) || null;
+    const coverUrl = normalizeMediaUrl(vkPayloadField(text, 'thumb'));
+    const built = buildOmniMedia(
+      info,
+      [
+        {
+          kind: 'video',
+          url: tokenUrl,
+          download: tokenDownload,
+          preset: true,
+          ext: 'mp4',
+          width: 0,
+          height: 0,
+          duration,
+          thumbnail: coverUrl,
+          hasAudio: true,
+          qualities: [
+            { quality: 'HD', url: tokenUrl, download: tokenDownload },
+          ],
+        },
+      ],
+      { title, description: '', username: owner, full_name: owner, duration },
+      {
+        author: normalizeSocialAuthor(
+          { username: owner || 'vk', nickname: owner || 'VK creator' },
+          info
+        ),
+      }
+    );
+    if (!built) return null;
+    built.engine = 'vk-scrape';
+    console.log(
+      `[vk-resolve] provider=vk-scrape status=success durationMs=${
+        Date.now() - started
+      }`
+    );
+    return built;
+  } catch (error) {
+    if (options.signal && options.signal.aborted) return null;
+    console.warn(
+      `[vk-resolve] provider=vk-scrape status=failed durationMs=${
+        Date.now() - started
+      }:`,
+      String((error && error.message) || '').slice(0, 160)
+    );
+    return null;
+  }
+}
+
 async function resolveVkMedia(info) {
-  return resolveYtDlpOnly(info, 'vk-resolve', PLATFORM_ERROR_MESSAGES.vk);
+  maybePruneMergedTempFiles();
+  const started = Date.now();
+  const label = 'vk-resolve';
+
+  // Race: VK page scraping (al_video.php) against yt-dlp. Both run at the
+  // same time; whichever returns usable media first wins and the other is
+  // aborted (its child process is killed).
+  const racers = [
+    {
+      name: 'vk-scrape',
+      run: (signal) => resolveViaVkScrape(info, { signal }),
+    },
+    {
+      name: 'ytdlp',
+      run: async (signal) => {
+        try {
+          return await resolveViaYtDlp('vk', info.normalizedUrl, undefined, {
+            signal,
+          });
+        } catch {
+          return null;
+        }
+      },
+    },
+  ];
+  const winner = await raceResolvers(label, racers);
+  if (winner && !isSilentVideoData(winner)) {
+    console.log(
+      `[${label}] provider=${
+        winner.engine || 'ytdlp'
+      } status=success durationMs=${Date.now() - started}`
+    );
+    return winner;
+  }
+  console.warn(
+    `[${label}] provider=race-vk-scrape+ytdlp status=failed durationMs=${
+      Date.now() - started
+    }`
+  );
+  throw new ApiError(502, PLATFORM_ERROR_MESSAGES.vk, 'NO_MEDIA');
 }
 
 /* --- Vimeo: its own API first, yt-dlp fallback ----------------------- */
@@ -6264,13 +6959,27 @@ async function resolveInstagramMedia(info) {
   const started = Date.now();
   const label = 'instagram-resolve';
 
-  // 1. OmniDL backend (gallery-dl, then yt-dlp) with the Instagram cookies.
+  // 1. Race: OmniDL backend (gallery-dl, then yt-dlp, with the Instagram
+  //    cookies) against the btch /igdl API. Both run at the same time;
+  //    whichever returns usable media first wins and the other is aborted.
+  const racers = [
+    {
+      name: 'omnidl',
+      run: (signal) => resolveViaOmniDl(info, { signal }),
+    },
+  ];
+  if (BTCH_API_ENABLED && BTCH_API_BASE_URL) {
+    racers.push({
+      name: 'btch-igdl',
+      run: (signal) => resolveViaBtchApi(info, { signal }),
+    });
+  }
   try {
-    const omnidl = await resolveViaOmniDl(info);
-    if (omnidl) return omnidl;
+    const raced = await raceResolvers(label, racers);
+    if (raced && !isSilentVideoData(raced)) return raced;
   } catch (error) {
     console.warn(
-      `[${label}] provider=omnidl status=failed:`,
+      `[${label}] provider=race-omnidl+btch status=failed:`,
       String((error && error.message) || '').slice(0, 200)
     );
   }
@@ -6876,14 +7585,38 @@ function runYtDlp(inputUrl, timeoutMs = YT_DLP_TIMEOUT_MS, options = {}) {
     let stderr = '';
     let settled = false;
 
+    const onAbort = () => {
+      try {
+        child.kill();
+      } catch {
+        /* already gone */
+      }
+      const error = new Error('yt-dlp aborted');
+      error.code = 'ABORTED';
+      finish(error);
+    };
     const finish = (error, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (options.signal) {
+        try {
+          options.signal.removeEventListener('abort', onAbort);
+        } catch {
+          /* older signal impls */
+        }
+      }
       ytDlpInFlight = Math.max(0, ytDlpInFlight - 1);
       if (error) reject(error);
       else resolve(value);
     };
+    if (options.signal) {
+      if (options.signal.aborted) {
+        onAbort();
+        return;
+      }
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
 
     const timer = setTimeout(() => {
       try {
@@ -6987,6 +7720,7 @@ async function resolveViaYtDlp(source, inputUrl, timeoutMs, options = {}) {
     cookiesPath,
     omni: options.omni,
     platform: source,
+    signal: options.signal,
   });
   const data = mapYtDlpInfo(info, source, inputUrl, {
     cookiesPath,
@@ -7949,7 +8683,11 @@ async function handleYtDlpMergedMedia(req, res, requestUrl, entry) {
     entry.kind === 'boxland-merge' || entry.kind === 'direct-merge';
   const isHlsRemux = entry.kind === 'hls-remux';
   const hlsRemuxUrl = isHlsRemux ? normalizeMediaUrl(entry.directVideoUrl) : null;
-  if (isHlsRemux && (!hlsRemuxUrl || !FFMPEG_AVAILABLE || !isPinterestCdnHost(new URL(hlsRemuxUrl).hostname))) {
+  const hlsHostAllowed =
+    hlsRemuxUrl &&
+    (isPinterestCdnHost(new URL(hlsRemuxUrl).hostname) ||
+      isVkCdnHost(new URL(hlsRemuxUrl).hostname));
+  if (isHlsRemux && (!hlsRemuxUrl || !FFMPEG_AVAILABLE || !hlsHostAllowed)) {
     cleanup();
     throw new ApiError(
       502,
@@ -8065,10 +8803,15 @@ async function handleYtDlpMergedMedia(req, res, requestUrl, entry) {
     // Pinterest HLS-only video: resolve the master playlist to its single
     // fragmented-MP4 media files (ffmpeg's HLS demuxer mishandles their
     // byte ranges) and remux those; fall back to feeding the .m3u8 itself.
-    const headerArg = `User-Agent: ${DESKTOP_UA}\r\nReferer: https://www.pinterest.com/\r\n`;
+    const headerArg = `User-Agent: ${DESKTOP_UA}\r\nReferer: ${
+      entry.platform === 'vk' ? 'https://vk.com/' : 'https://www.pinterest.com/'
+    }\r\n`;
     let resolvedFiles = null;
     try {
-      resolvedFiles = await resolvePinterestHlsFiles(hlsRemuxUrl);
+      resolvedFiles = await resolvePinterestHlsFiles(
+        hlsRemuxUrl,
+        entry.platform === 'vk' ? 'vk' : 'pinterest'
+      );
     } catch (resolveError) {
       console.warn(
         '[media-merge] pinterest HLS resolve failed, trying direct playlist:',
@@ -8937,6 +9680,9 @@ function adminSettingsView() {
       GALLERY_DL_PATH: GALLERY_DL_PATH,
       GALLERY_DL_ENABLED: GALLERY_DL_ENABLED,
       OMNIDL_ENABLED: OMNIDL_ENABLED,
+      BTCH_API_BASE_URL: BTCH_API_BASE_URL,
+      BTCH_API_ENABLED: BTCH_API_ENABLED,
+      BTCH_API_TIMEOUT_MS: BTCH_API_TIMEOUT_MS,
       PUBLIC_ORIGIN: PUBLIC_ORIGIN || '',
       ADSENSE_CLIENT: ADSENSE_CLIENT || '',
       GOOGLE_SITE_VERIFICATION: GOOGLE_SITE_VERIFICATION || '',
@@ -8990,6 +9736,8 @@ const ADMIN_PLAIN_KEYS = [
   'GALLERY_DL_PATH',
   'GALLERY_DL_ENABLED',
   'OMNIDL_ENABLED',
+  'BTCH_API_BASE_URL',
+  'BTCH_API_ENABLED',
   'PUBLIC_ORIGIN',
   'ADSENSE_CLIENT',
   'GOOGLE_SITE_VERIFICATION',
@@ -9009,6 +9757,7 @@ const ADMIN_BOOL_KEYS = new Set([
   'THREADS_API_ENABLED',
   'GALLERY_DL_ENABLED',
   'OMNIDL_ENABLED',
+  'BTCH_API_ENABLED',
   'COOKIES_AUTO_UPDATE',
 ]);
 const ADMIN_SECRET_KEYS = [
@@ -9581,7 +10330,18 @@ module.exports = {
   resolveInstagramMedia,
   resolveThreadsMedia,
   INSTAGRAM_RESOLVER_ORDER,
+  FACEBOOK_RESOLVER_ORDER,
   THREADS_RESOLVER_ORDER,
+  mapBtchInstagramPayload,
+  mapBtchFacebookPayload,
+  mapBtchPinterestPayload,
+  racePinterestResolvers,
+  VK_RESOLVER_ORDER,
+  vkVideoIdFromUrl,
+  extractVkHlsUrl,
+  resolveViaVkScrape,
+  resolveViaBtchApi,
+  raceResolvers,
   OMNIDL_ENABLED,
   resolveViaOmniDl,
   mapOmniGalleryRows,

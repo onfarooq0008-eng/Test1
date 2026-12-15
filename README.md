@@ -163,6 +163,7 @@ HTTP surface.
 | `BOXLAND_DAILY_LIMIT_PER_KEY` | `100` | Resolver calls allowed per Boxland key per UTC day (1–100000). A key at its cap is skipped until the next day; if every key is capped, requests fall through to yt-dlp. Raise only for paid plans with a higher daily limit |
 | `THREADS_API_ENABLED` | enabled | Set to `0`/`false` to skip the free public Threads API (runs after the OmniDL stage, before yt-dlp) |
 | `THREADS_API_URL` | `https://backend1.tioo.eu.org/threads` | Public Threads resolver endpoint (HTTPS, public host; may contain `{url}`). No key is required |
+| `BTCH_API_ENABLED` / `BTCH_API_BASE_URL` / `BTCH_API_TIMEOUT_MS` | enabled / `https://backend1.tioo.eu.org` / `12000` | Free keyless btch-downloader API (`/igdl`, `/fbdown`, `/pinterest`) racing OmniDL for Instagram/Facebook/Pinterest — first usable (video-priority for Pinterest) result wins, loser aborted. Editable in the admin panel |
 | `ADMIN_PIN` | `7869` | 4-digit PIN asked first at `/ui`. Change it in production |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `Umarfarooq` / built-in default | Admin panel login after the PIN. Change both in production |
 | `ADMIN_SECRET` | random per boot | HMAC secret for admin session tokens. Set a stable value to keep sessions across restarts |
@@ -468,8 +469,12 @@ user gets a clear error.
 ### Pinterest
 
 Pinterest links are normalized (`pin.it` is expanded) and resolved through a
-four-stage pipeline: the **OmniDL gallery-dl backend**, a **direct pin
-page/CDN scrape**, Boxland, and finally yt-dlp. Video pins and image pins come
+four-stage pipeline: the **OmniDL gallery-dl backend racing the btch
+`/pinterest` API**, a **direct pin page/CDN scrape**, Boxland, and finally
+yt-dlp. The race is type-aware: a video from either side wins immediately,
+while a photo result is held until the other side finishes — btch returns
+only the poster image for HLS video pins, so it must never beat an OmniDL
+video. Video pins and image pins come
 back as downloadable media (each image individually, carousels included).
 Most Pinterest video pins are **HLS-only** (gallery-dl returns a `ytdl:`
 `.m3u8` with no MP4 fallback): those are remuxed to a real MP4 at download
@@ -483,10 +488,12 @@ removed.
 ### Facebook
 
 Facebook links (`facebook.com`, `fb.com`, `fb.watch`, `fb.me`, share links) are
-normalized, short links are expanded, and Boxland resolves the public video or
-reel first, with yt-dlp as the fallback. Login-gated, private or region-locked
-posts return a clear error; yt-dlp cookies can be supplied through
-`YT_DLP_COOKIES` for the fallback path.
+normalized and short links expanded. OmniDL (gallery-dl for photos, yt-dlp
+for videos) then **races** the free btch-downloader API
+(`GET /fbdown?url=…`): both run at the same time, the first usable result
+wins, and the loser is aborted. If both fail, Boxland runs, then yt-dlp.
+Login-gated, private or region-locked posts return a clear error; yt-dlp
+cookies can be supplied through `YT_DLP_COOKIES` for the fallback path.
 
 ### Threads
 
@@ -504,18 +511,21 @@ are never bypassed.
 
 ### Instagram
 
-Instagram is resolved by the **OmniDL backend first** (gallery-dl with the
-Instagram cookies, then yt-dlp — gallery-dl delegates reels to yt-dlp via a
-`ytdl:` pseudo-URL, which the yt-dlp stage handles, so reels skip the
-gallery-dl pass entirely and go straight to yt-dlp). The gallery-dl stage is
-capped at 12s so it can never starve the yt-dlp stage, short-link expansion
-uses HEAD requests (only the `Location` header is needed), and repeat
-resolutions are served from the 120s cache. Posts need cookies when
+Instagram is resolved by **racing two resolvers**: the **OmniDL backend**
+(gallery-dl with the Instagram cookies, then yt-dlp — gallery-dl delegates
+reels to yt-dlp via a `ytdl:` pseudo-URL, which the yt-dlp stage handles, so
+reels skip the gallery-dl pass entirely and go straight to yt-dlp) against
+the free btch-downloader API (`GET /igdl?url=…`). Both start at the same
+time; the first usable media wins, the loser is aborted immediately (the
+gallery/yt-dlp child processes are killed, not left running). The
+gallery-dl stage is capped at 12s so it can never starve the yt-dlp stage,
+short-link expansion uses HEAD requests (only the `Location` header is
+needed), and repeat resolutions are served from the 120s cache. Posts need cookies when
 Instagram requires a login; drop a Netscape `cookies.txt` browser export at
 `instagram-cookies.txt` and the server filters, validates, and hot-reloads it
 automatically (see “Platform cookies” under Resolver credentials).
 
-If OmniDL fails, Instagram is resolved by **Boxland**. Configure one or more keys with
+If both racers fail, Instagram is resolved by **Boxland**. Configure one or more keys with
 `BOXLAND_API_KEYS` (up to 3 keys per Boxland account; the free tier allows 100
 requests/day and 20 requests/minute per key). Keys are rotated round-robin:
 each resolve starts with the next key and then falls through the remaining
@@ -544,10 +554,14 @@ the key itself.
 ### VK
 
 VK and VK Video links (`vk.com`, `vkvideo.ru`, `vk.me`, clips and
-`video_ext.php`) are normalized and resolved by yt-dlp. Media is proxied through
-`/api/media` with a VK referer; `/api/ytdlp/media` is used when yt-dlp signs the
-URL to its cookie jar. Private, age-restricted, deleted, or region-locked videos
-return a clear error.
+`video_ext.php`) are normalized and resolved by **racing two resolvers**: a
+direct scrape of VK's player endpoint (`al_video.php`, which embeds signed
+HLS playlist URLs — resolved in ~2s and remuxed server-side with ffmpeg,
+since the signed URLs are IP-bound) against yt-dlp (30–45s). Whichever
+returns usable media first wins; the loser is aborted. Media is proxied
+through `/api/media` with a VK referer; `/api/ytdlp/media` is used when
+yt-dlp signs the URL to its cookie jar. Private, age-restricted, deleted, or
+region-locked videos return a clear error.
 
 ### Vimeo
 
@@ -578,12 +592,12 @@ used:
 
 | Platform | Resolver | Key / account |
 | --- | --- | --- |
-| Instagram | OmniDL (gallery-dl → yt-dlp, cookies), then Boxland, then yt-dlp + ffmpeg | Boxland key(s) for the API stage; `instagram-cookies.txt` for OmniDL |
+| Instagram | OmniDL (gallery-dl → yt-dlp, cookies) ∥ btch `/igdl` (race), then Boxland, then yt-dlp + ffmpeg | Boxland key(s) for the fallback stage; `instagram-cookies.txt` for OmniDL; btch needs no key |
 | TikTok | Boxland, then yt-dlp + ffmpeg | Boxland free tier key(s); optional for the fallback path |
-| Pinterest | OmniDL gallery-dl, page/CDN scrape, Boxland, yt-dlp + ffmpeg | No key needed for the first two stages; Boxland key(s) optional |
-| Facebook | Boxland, then yt-dlp + ffmpeg | Boxland free tier key(s); optional for the fallback path |
+| Pinterest | OmniDL gallery-dl ∥ btch `/pinterest` (type-aware race), page/CDN scrape, Boxland, yt-dlp + ffmpeg | No key needed for the first two stages; Boxland key(s) optional |
+| Facebook | OmniDL (gallery-dl/yt-dlp) ∥ btch `/fbdown` (race), then Boxland, then yt-dlp + ffmpeg | Boxland key(s) for the fallback stage; btch needs no key |
 | Threads | Share-link expansion (cookies), then free public API, then OmniDL (yt-dlp, cookies), then yt-dlp | `threads-cookies.txt` for expansion/OmniDL; API needs no key |
-| VK | yt-dlp | None |
+| VK | VK `al_video.php` scrape ∥ yt-dlp (race) | None |
 | Vimeo | Vimeo API, then yt-dlp + ffmpeg | None required; optional own app/token via `VIMEO_*` |
 | Dailymotion | Dailymotion API + HLS media, official partner (optional), then yt-dlp | None required; optional partner token via `DAILYMOTION_*` |
 

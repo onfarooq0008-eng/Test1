@@ -32,6 +32,9 @@ services:
       GALLERY_DL_ENABLED: "${GALLERY_DL_ENABLED:-1}"
       GALLERY_DL_TIMEOUT_MS: "${GALLERY_DL_TIMEOUT_MS:-30000}"
       PINTEREST_PAGE_TIMEOUT_MS: "${PINTEREST_PAGE_TIMEOUT_MS:-15000}"
+      # btch API races OmniDL for Instagram/Facebook (first result wins).
+      BTCH_API_ENABLED: "${BTCH_API_ENABLED:-1}"
+      BTCH_API_BASE_URL: "${BTCH_API_BASE_URL:-https://backend1.tioo.eu.org}"
       # Boxland (TikTok/Facebook primary, Instagram API stage, Pinterest
       # fallback): keys stay server-side. Multiple keys/endpoints are
       # comma-separated and keys are rotated round-robin.

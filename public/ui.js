@@ -390,12 +390,13 @@ $('settingsForm').addEventListener('submit', async (event) => {
     'BOXLAND_TOTAL_TIMEOUT_MS', 'BOXLAND_MAX_CONCURRENCY', 'MEDIA_TIMEOUT_MS',
     'RESOLVE_CACHE_TTL_MS', 'YT_DLP_CACHE_TTL_MS', 'MERGE_TEMP_MAX_AGE_MS',
     'MERGE_SWEEP_INTERVAL_MS', 'EXPAND_TIMEOUT_MS', 'COOKIES_WATCH_INTERVAL_MS',
+    'BTCH_API_BASE_URL', 'BTCH_API_TIMEOUT_MS',
   ];
   for (const key of plainKeys) {
     const input = $(`f_${key}`);
     if (input) settings[key] = input.value;
   }
-  for (const key of ['BOXLAND_ENABLED', 'THREADS_API_ENABLED', 'OMNIDL_ENABLED', 'GALLERY_DL_ENABLED', 'COOKIES_AUTO_UPDATE']) {
+  for (const key of ['BOXLAND_ENABLED', 'THREADS_API_ENABLED', 'OMNIDL_ENABLED', 'GALLERY_DL_ENABLED', 'COOKIES_AUTO_UPDATE', 'BTCH_API_ENABLED']) {
     settings[key] = $(`f_${key}`).checked;
   }
   const secretKeys = [
