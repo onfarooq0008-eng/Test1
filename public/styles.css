@@ -545,40 +545,43 @@ h1 {
   background: #fff1f2;
 }
 
-/* Repeat CTA after the FAQ */
-.post-faq-cta {
+/* "Download another" row shown under the result card */
+.result-cta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: min(760px, calc(100% - 40px));
-  margin: 10px auto 0;
-  padding: 16px 20px;
+  justify-content: center;
+  gap: 10px 16px;
+  margin-top: 16px;
+  padding: 12px 16px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 16px;
   background: var(--bg-soft);
 }
 
-.post-faq-cta p {
+.result-cta p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.92rem;
-}
-
-.post-faq-cta .btn {
-  height: 44px;
-  padding: 0 18px;
   font-size: 0.9rem;
 }
 
+.result-cta .btn {
+  height: 42px;
+  padding: 0 18px;
+  font-size: 0.88rem;
+}
+
 @media (max-width: 640px) {
-  .post-faq-cta {
-    width: calc(100% - 24px);
-    padding: 14px 16px;
+  .result-cta {
+    padding: 12px 14px;
   }
 
-  .post-faq-cta .btn {
+  .result-cta p {
+    width: 100%;
+    text-align: center;
+  }
+
+  .result-cta .btn {
     width: 100%;
   }
 }

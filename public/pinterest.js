@@ -454,6 +454,32 @@ urlInput.addEventListener('keydown', (event) => {
   if (typeof updateDetected === 'function') updateDetected();
 });
 
+const downloadAnotherBtn = document.querySelector('[data-download-another]');
+if (downloadAnotherBtn) {
+  downloadAnotherBtn.addEventListener('click', () => {
+    result.hidden = true;
+    urlInput.value = '';
+    updateClearButton();
+    if (!errorBox.hidden) clearError();
+    if (typeof updateDetected === 'function') updateDetected();
+    const form = urlInput.closest('form') || document.getElementById('form');
+    const reduceMotion =
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (form) {
+      form.scrollIntoView({
+        behavior: reduceMotion ? 'auto' : 'smooth',
+        block: 'center',
+      });
+    }
+    try {
+      urlInput.focus({ preventScroll: true });
+    } catch {
+      urlInput.focus();
+    }
+  });
+}
+
 copyBtn.addEventListener('click', async () => {
   if (!currentData) return;
   const path =

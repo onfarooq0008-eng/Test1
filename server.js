@@ -2082,6 +2082,9 @@ let RESOLVE_CACHE_TTL_MS = boundedEnvNumber('RESOLVE_CACHE_TTL_MS', 120000, 0, 6
 const MAX_SHORT_LINK_REDIRECTS = 5;
 const RESOLVE_CACHE_LIMIT = 200;
 const resolveResultCache = new Map();
+// Results that must never be cached because their media URLs are short-lived
+// (cobalt tunnel URLs expire after roughly a minute and a half).
+const ephemeralResolveResults = new WeakSet();
 
 const TRACKING_PARAMS = new Set([
   'cnvx', 'igsh', 'igshid', 'share_id', 'mibextid', 'fbclid', 'gclid',
@@ -8178,6 +8181,7 @@ async function resolveTikTokViaCobalt(info, options = {}) {
         : undefined,
   });
   if (!mapped) return null;
+  ephemeralResolveResults.add(mapped);
   console.log(
     `[tiktok-resolve] provider=cobalt status=success type=${mapped.type} durationMs=${
       Date.now() - started
@@ -8212,6 +8216,7 @@ async function resolveViaCobalt(info, options = {}) {
   }
   const mapped = mapCobaltResult(info, result, { engine: 'cobalt' });
   if (!mapped) return null;
+  ephemeralResolveResults.add(mapped);
   console.log(
     `[${label}] provider=cobalt status=success type=${mapped.type} durationMs=${
       Date.now() - started
@@ -11031,7 +11036,9 @@ async function resolveWithCache(info, resolver, label) {
     throw error;
   }
   const enriched = enrichUnifiedResponse(data, info);
-  setResolveCache(cacheKey, enriched);
+  if (!ephemeralResolveResults.has(data)) {
+    setResolveCache(cacheKey, enriched);
+  }
   logResolution({
     platform: info.platform, mediaType: enriched.mediaType,
     service: data.engine || data.source || label, status: 200,
@@ -11525,51 +11532,60 @@ async function handleRemoteMedia(req, res, requestUrl, entry) {
     abort.abort();
   });
 
-  let upstream = null;
-  let current = remoteUrl;
-  for (let hop = 0; hop <= MAX_SHORT_LINK_REDIRECTS; hop += 1) {
-    let candidate;
-    try {
-      candidate = await fetch(current, {
-        headers,
-        redirect: 'manual',
-        signal: abort.signal,
-      });
-    } catch {
-      if (clientGone) return;
-      throw new ApiError(
-        502,
-        'Could not reach the media server. Please try again.'
-      );
-    }
-    const location = candidate.headers.get('location');
-    if ([301, 302, 303, 307, 308].includes(candidate.status) && location) {
-      await cancelResponseBody(candidate);
-      if (hop === MAX_SHORT_LINK_REDIRECTS) {
-        upstream = null;
-        break;
-      }
-      let next;
+  const fetchFollowingRedirects = async (requestHeaders) => {
+    let current = remoteUrl;
+    for (let hop = 0; hop <= MAX_SHORT_LINK_REDIRECTS; hop += 1) {
+      let candidate;
       try {
-        next = new URL(location, current);
+        candidate = await fetch(current, {
+          headers: requestHeaders,
+          redirect: 'manual',
+          signal: abort.signal,
+        });
       } catch {
-        upstream = null;
-        break;
+        return null;
       }
-      if (
-        next.protocol !== 'https:' ||
-        next.username ||
-        next.password ||
-        isPrivateOrLocalHost(next.hostname)
-      ) {
-        upstream = null;
-        break;
+      const location = candidate.headers.get('location');
+      if ([301, 302, 303, 307, 308].includes(candidate.status) && location) {
+        await cancelResponseBody(candidate);
+        if (hop === MAX_SHORT_LINK_REDIRECTS) return null;
+        let next;
+        try {
+          next = new URL(location, current);
+        } catch {
+          return null;
+        }
+        if (
+          next.protocol !== 'https:' ||
+          next.username ||
+          next.password ||
+          isPrivateOrLocalHost(next.hostname)
+        ) {
+          return null;
+        }
+        current = next.href;
+        continue;
       }
-      current = next.href;
-      continue;
+      return candidate;
     }
-    upstream = candidate;
-    break;
+    return null;
+  };
+
+  let upstream = await fetchFollowingRedirects(headers);
+  let rangeDowngraded = false;
+  // Some tunnels (cobalt) answer ranged requests with 206 but omit the
+  // Content-Range header; browsers reject that as a media format error. Retry
+  // once without Range and serve the full 200 stream instead.
+  if (
+    upstream &&
+    upstream.status === 206 &&
+    !upstream.headers.get('content-range')
+  ) {
+    await cancelResponseBody(upstream);
+    const retryHeaders = { ...headers };
+    delete retryHeaders.range;
+    upstream = await fetchFollowingRedirects(retryHeaders);
+    rangeDowngraded = true;
   }
   if (!upstream) {
     if (clientGone) return;
@@ -11584,7 +11600,9 @@ async function handleRemoteMedia(req, res, requestUrl, entry) {
     if (clientGone) return;
     throw new ApiError(
       502,
-      `The media server returned ${status}. Try fetching this link again.`
+      status === 403 || status === 404 || status === 410
+        ? 'This media link has expired. Paste the link again to get a fresh one.'
+        : `The media server returned ${status}. Try fetching this link again.`
     );
   }
   const upstreamType = (upstream.headers.get('content-type') || '')
@@ -11604,13 +11622,19 @@ async function handleRemoteMedia(req, res, requestUrl, entry) {
       : REMOTE_MEDIA_TYPES[ext] || 'video/mp4';
   const contentType = usableType;
 
-  res.statusCode = upstream.status === 206 ? 206 : 200;
+  const validPartial =
+    upstream.status === 206 && Boolean(upstream.headers.get('content-range'));
+  res.statusCode = validPartial ? 206 : 200;
   res.setHeader('content-type', contentType);
   res.setHeader('cache-control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  for (const name of ['content-range', 'accept-ranges', 'last-modified', 'etag']) {
+  for (const name of ['content-range', 'last-modified', 'etag']) {
     const value = upstream.headers.get(name);
     if (value) res.setHeader(name, value);
+  }
+  if (!rangeDowngraded) {
+    const acceptRanges = upstream.headers.get('accept-ranges');
+    if (acceptRanges) res.setHeader('accept-ranges', acceptRanges);
   }
   if (!upstream.headers.get('content-encoding')) {
     const length = upstream.headers.get('content-length');
@@ -11849,6 +11873,136 @@ async function handleYtDlpMedia(req, res, requestUrl) {
  * and streamed from disk. Both scratch files are removed afterwards (and by
  * the merged-temp sweeper if the process dies mid-way).
  */
+// Transcode a direct audio/video URL to MP3 through ffmpeg stdout. Streaming
+// starts as soon as ffmpeg emits the first encoded chunk, so the download
+// begins in about a second instead of waiting for the whole file to be
+// transcoded into a scratch file. Falls back to the scratch-file path when
+// ffmpeg fails before sending any bytes.
+function streamDirectAudioMp3(req, res, requestUrl, entry, directAudioUrl, ffmpegInputArgs) {
+  if (ytDlpStreams >= YT_DLP_MAX_STREAMS) {
+    throw new ApiError(503, 'Too many media streams are active. Try again in a moment.');
+  }
+  ytDlpStreams += 1;
+  const download = requestUrl.searchParams.get('dl') === '1';
+  const fallbackName =
+    String(entry.filename || 'audio').replace(/\.[^.]+$/, '') + '.mp3';
+  const requestedName = sanitizeFilename(
+    String(requestUrl.searchParams.get('fn') || fallbackName)
+  );
+  const args = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    ...ffmpegInputArgs,
+    '-i',
+    directAudioUrl,
+    '-vn',
+    '-map',
+    '0:a:0',
+    '-c:a',
+    'libmp3lame',
+    '-b:a',
+    '192k',
+    '-f',
+    'mp3',
+    'pipe:1',
+  ];
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(FFMPEG_PATH, args, {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch {
+      ytDlpStreams = Math.max(0, ytDlpStreams - 1);
+      resolve('failed');
+      return;
+    }
+    let finished = false;
+    let headersSent = false;
+    let clientGone = false;
+    let stderr = '';
+    let timer;
+    const finish = (outcome) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      ytDlpStreams = Math.max(0, ytDlpStreams - 1);
+      resolve(outcome);
+    };
+    const kill = () => {
+      try {
+        child.kill();
+      } catch {
+        /* already gone */
+      }
+    };
+    res.once('close', () => {
+      if (!res.writableEnded) {
+        clientGone = true;
+        kill();
+      }
+    });
+    console.log('[media-mp3] streaming direct audio to MP3 with ffmpeg');
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString('utf8')).slice(-4000);
+    });
+    timer = setTimeout(() => kill(), MEDIA_TIMEOUT_MS);
+    timer.unref();
+    child.stdout.once('data', (chunk) => {
+      if (clientGone || res.headersSent || res.destroyed) {
+        kill();
+        return;
+      }
+      headersSent = true;
+      res.statusCode = 200;
+      res.setHeader('content-type', 'audio/mpeg');
+      res.setHeader('cache-control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (download) {
+        res.setHeader('content-disposition', contentDisposition(requestedName));
+      }
+      if (!res.write(chunk)) child.stdout.pause();
+      child.stdout.on('data', (more) => {
+        if (!res.write(more)) child.stdout.pause();
+      });
+      res.on('drain', () => {
+        if (!child.stdout.destroyed) child.stdout.resume();
+      });
+    });
+    child.stdout.on('error', () => {
+      if (headersSent && !res.writableEnded) res.destroy();
+    });
+    child.once('error', () => {
+      if (headersSent) {
+        if (!res.writableEnded) res.destroy();
+        finish('sent');
+      } else {
+        finish('failed');
+      }
+    });
+    child.once('close', (code) => {
+      if (headersSent) {
+        if (code === 0) {
+          if (!res.writableEnded) res.end();
+        } else if (!res.writableEnded) {
+          res.destroy();
+        }
+        finish('sent');
+      } else {
+        if (!clientGone && stderr) {
+          console.warn(
+            '[media-mp3] stream attempt failed:',
+            stderr.trim().split('\n').filter(Boolean).pop() || ''
+          );
+        }
+        finish('failed');
+      }
+    });
+  });
+}
+
 async function handleYtDlpAudioMp3(req, res, requestUrl, entry) {
   const isRemoteAudio = entry.kind === 'remote';
   const isDirectAudio = entry.kind === 'direct-audio' || isRemoteAudio;
@@ -11858,6 +12012,40 @@ async function handleYtDlpAudioMp3(req, res, requestUrl, entry) {
   }
   if (!ytDlpReady && !isDirectAudio) {
     throw new ApiError(503, 'yt-dlp is disabled on this server.');
+  }
+  // Fast path for direct audio URLs (cobalt/tikwm/Boxland): stream ffmpeg's
+  // MP3 output straight to the client when no byte range or HEAD is requested.
+  const hasRangeHeader =
+    typeof req.headers.range === 'string' && req.headers.range.trim().length > 0;
+  if (isDirectAudio && req.method !== 'HEAD' && !hasRangeHeader) {
+    const streamUrl = isRemoteAudio
+      ? isSafeRemoteMediaUrl(entry.remoteUrl)
+      : normalizeMediaUrl(entry.directAudioUrl);
+    if (!streamUrl) {
+      throw new ApiError(
+        502,
+        'Could not convert this video to MP3. Try again in a moment.'
+      );
+    }
+    const headerArgs = isRemoteAudio
+      ? [
+          '-user_agent',
+          DESKTOP_UA,
+          ...(entry.referer ? ['-referer', entry.referer] : []),
+        ]
+      : [];
+    const outcome = await streamDirectAudioMp3(
+      req,
+      res,
+      requestUrl,
+      entry,
+      streamUrl,
+      headerArgs
+    );
+    if (outcome === 'sent' || res.headersSent || res.destroyed || req.destroyed) {
+      return;
+    }
+    console.warn('[media-mp3] direct stream could not start; using scratch conversion');
   }
   if (ytDlpStreams >= YT_DLP_MAX_STREAMS) {
     throw new ApiError(503, 'Too many media streams are active. Try again in a moment.');
