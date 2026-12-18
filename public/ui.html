@@ -5,19 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Admin Panel – FastMediaDL</title>
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#060609">
-  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
-  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
-  <link rel="icon" href="/favicon.ico" sizes="any">
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="/ui.css?v=1.0.0">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=3">
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=3">
+  <link rel="icon" href="/favicon.ico?v=3" sizes="any">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3">
+  <link rel="stylesheet" href="/ui.css?v=1.0.4">
 </head>
 <body>
   <main class="wrap">
     <header class="topbar">
       <div class="brand">
-        <img src="/favicon-192.png" alt="" width="34" height="34">
+        <img src="/favicon-192.png?v=3" alt="" width="34" height="34">
         <span>FastMediaDL <strong>Admin</strong></span>
       </div>
       <button id="logoutBtn" class="btn btn-ghost hidden" type="button">Sign out</button>
@@ -98,7 +97,11 @@
         <div class="card">
           <h2>APIs &amp; providers</h2>
           <div class="toggles">
+            <label class="toggle"><input type="checkbox" id="f_PARALLEL_RACING_ENABLED"> Parallel racing <small>(uncheck to run providers one at a time)</small></label>
             <label class="toggle"><input type="checkbox" id="f_BOXLAND_ENABLED"> Boxland enabled</label>
+            <label class="toggle"><input type="checkbox" id="f_COBALT_ENABLED"> Cobalt enabled (every platform)</label>
+            <label class="toggle"><input type="checkbox" id="f_TIKWM_ENABLED"> tikwm TikTok API enabled</label>
+            <label class="toggle"><input type="checkbox" id="f_YT_DLP_ENABLED"> yt-dlp enabled</label>
             <label class="toggle"><input type="checkbox" id="f_THREADS_API_ENABLED"> Threads API enabled</label>
             <label class="toggle"><input type="checkbox" id="f_OMNIDL_ENABLED"> OmniDL enabled</label>
             <label class="toggle"><input type="checkbox" id="f_BTCH_API_ENABLED"> btch API (races OmniDL for Instagram/Facebook)</label>
@@ -124,6 +127,25 @@
             </label>
             <label class="field"><span>btch API base URL</span>
               <input id="f_BTCH_API_BASE_URL" type="text">
+            </label>
+          </div>
+
+          <h3>Cobalt &amp; TikTok API</h3>
+          <p class="muted small">Cobalt instances are queried in parallel — the first usable answer wins (tunnels preferred over raw redirects; public instances are only asked for hosts cobalt supports). Add as many https endpoints as you like with the Add button below. Instagram can take up to 15 s and public instances are sometimes blocked by Instagram, so adding your own cobalt instance is the most reliable option. tikwm is TikTok's dedicated API and races cobalt, Boxland and yt-dlp.</p>
+          <div class="field">
+            <span>Cobalt API endpoints <small>(https only — public or self-hosted, multiple allowed)</small></span>
+            <div class="chips" id="cobaltEndpointChips"></div>
+            <div class="ip-add">
+              <input id="cobaltEndpointInput" type="text" placeholder="https://my-cobalt.example.com/" autocomplete="off" spellcheck="false" aria-label="New Cobalt API endpoint URL">
+              <button type="button" class="btn" id="cobaltEndpointAdd">Add API</button>
+            </div>
+          </div>
+          <div class="grid2">
+            <label class="field"><span>Cobalt API key <small>(optional, for self-hosted instances)</small></span>
+              <input id="f_COBALT_API_KEY" type="password" autocomplete="new-password" placeholder="Leave blank to keep current">
+            </label>
+            <label class="field"><span>tikwm API URL</span>
+              <input id="f_TIKWM_API_URL" type="text" placeholder="https://www.tikwm.com/api/">
             </label>
           </div>
 
@@ -155,6 +177,12 @@
               <input id="f_DAILYMOTION_CLIENT_SECRET" type="password" autocomplete="new-password" placeholder="Leave blank to keep current">
             </label>
           </div>
+        </div>
+
+        <div class="card">
+          <h2>Downloader providers per platform</h2>
+          <p class="muted small">Uncheck any provider to stop it from running for that platform. The global switches above still apply (for example, turning Cobalt or yt-dlp off disables it everywhere). Uncheck <strong>Parallel</strong> in a platform's row to run that platform's providers one at a time, or use the global <strong>Parallel racing</strong> switch above to stop concurrent racing for every platform.</p>
+          <div class="provider-matrix" id="providerMatrix"></div>
         </div>
 
         <div class="card">
@@ -198,6 +226,9 @@
             <label class="field"><span>Boxland attempt timeout</span><input id="f_BOXLAND_TIMEOUT_MS" type="number" min="2000" max="30000"></label>
             <label class="field"><span>Boxland total timeout</span><input id="f_BOXLAND_TOTAL_TIMEOUT_MS" type="number" min="5000" max="60000"></label>
             <label class="field"><span>Boxland max concurrent</span><input id="f_BOXLAND_MAX_CONCURRENCY" type="number" min="1" max="8"></label>
+            <label class="field"><span>Cobalt attempt timeout</span><input id="f_COBALT_TIMEOUT_MS" type="number" min="2000" max="30000"></label>
+            <label class="field"><span>tikwm API timeout</span><input id="f_TIKWM_TIMEOUT_MS" type="number" min="2000" max="30000"></label>
+            <label class="field"><span>TikTok cobalt tunnel attempts</span><input id="f_TIKTOK_TUNNEL_ATTEMPTS" type="number" min="1" max="5"></label>
             <label class="field"><span>Media download timeout</span><input id="f_MEDIA_TIMEOUT_MS" type="number" min="5000" max="3600000"></label>
             <label class="field"><span>Resolve cache TTL</span><input id="f_RESOLVE_CACHE_TTL_MS" type="number" min="0" max="600000"></label>
             <label class="field"><span>yt-dlp result cache TTL</span><input id="f_YT_DLP_CACHE_TTL_MS" type="number" min="0" max="3600000"></label>
@@ -287,6 +318,6 @@
       </form>
     </section>
   </main>
-  <script src="/ui.js?v=1.0.0" defer></script>
+  <script src="/ui.js?v=1.0.5" defer></script>
 </body>
 </html>

@@ -15,6 +15,7 @@ services:
       TRUST_PROXY: "${TRUST_PROXY:-}"
       # yt-dlp + ffmpeg configuration.
       YT_DLP_PATH: "${YT_DLP_PATH:-yt-dlp}"
+      YT_DLP_ENABLED: "${YT_DLP_ENABLED:-1}"
       YT_DLP_COOKIES: "${YT_DLP_COOKIES:-}"
       # Instagram/Threads cookies. The image already bundles filtered
       # instagram-cookies.txt / threads-cookies.txt; point these at mounted
@@ -41,6 +42,21 @@ services:
       BOXLAND_API_KEYS: "${BOXLAND_API_KEYS:-}"
       BOXLAND_API_BASE_URLS: "${BOXLAND_API_BASE_URLS:-}"
       BOXLAND_DAILY_LIMIT_PER_KEY: "${BOXLAND_DAILY_LIMIT_PER_KEY:-100}"
+      # Cobalt (multi-instance) + tikwm race the platform resolvers; both are
+      # editable live in /ui. COBALT_API_URLS is comma/space/newline separated.
+      COBALT_ENABLED: "${COBALT_ENABLED:-1}"
+      COBALT_API_URLS: "${COBALT_API_URLS:-https://co.otomir23.me/, https://cobaltapi.cjs.nz/}"
+      COBALT_API_KEY: "${COBALT_API_KEY:-}"
+      COBALT_TIMEOUT_MS: "${COBALT_TIMEOUT_MS:-15000}"
+      TIKWM_ENABLED: "${TIKWM_ENABLED:-1}"
+      TIKWM_API_URL: "${TIKWM_API_URL:-https://www.tikwm.com/api/}"
+      TIKWM_TIMEOUT_MS: "${TIKWM_TIMEOUT_MS:-8000}"
+      TIKTOK_TUNNEL_ATTEMPTS: "${TIKTOK_TUNNEL_ATTEMPTS:-3}"
+      # Set PARALLEL_RACING_ENABLED=0 to run providers one at a time; the
+      # per-platform provider matrix lives in /ui (optional JSON override).
+      PARALLEL_RACING_ENABLED: "${PARALLEL_RACING_ENABLED:-1}"
+      PROVIDER_ACCESS: "${PROVIDER_ACCESS:-}"
+      PLATFORM_PARALLEL: "${PLATFORM_PARALLEL:-}"
       # Admin panel (/ui): PIN + login; change the defaults in production.
       # Panel settings persist to admin-settings.json (mount a volume on the
       # app dir for persistence; otherwise they fall back to tmpfs).

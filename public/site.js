@@ -118,4 +118,34 @@ if (document.readyState === 'loading') {
   initNavScroll();
 }
 
+// "Download another" CTAs after the FAQ jump back to the paste box and focus
+// it, respecting reduced-motion preferences.
+document.addEventListener('click', (event) => {
+  const trigger =
+    event.target && event.target.closest
+      ? event.target.closest('[data-focus-link]')
+      : null;
+  if (!trigger) return;
+  const form =
+    document.getElementById(trigger.getAttribute('data-focus-link') || 'form') ||
+    document.querySelector('.search');
+  if (!form) return;
+  event.preventDefault();
+  const input = form.querySelector('input');
+  const reduceMotion =
+    window.matchMedia &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  form.scrollIntoView({
+    behavior: reduceMotion ? 'auto' : 'smooth',
+    block: 'center',
+  });
+  if (input) {
+    try {
+      input.focus({ preventScroll: true });
+    } catch {
+      input.focus();
+    }
+  }
+});
+
 window.addEventListener('load', initNavScroll);

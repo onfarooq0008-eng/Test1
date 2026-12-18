@@ -5,6 +5,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const form = $('#form');
 const urlInput = $('#url');
 const pasteBtn = $('#pasteBtn');
+const clearBtn = $('#clearBtn');
 const submitBtn = $('#submitBtn');
 const submitLabel = $('#submitLabel');
 const result = $('#result');
@@ -116,6 +117,17 @@ function readRecent() {
   }
 }
 
+function clearRecent() {
+  try {
+    localStorage.removeItem(config.recentKey);
+    const legacyKey = String(config.recentKey || '').replace('fastmediadl:', 'tokgrab:');
+    if (legacyKey) localStorage.removeItem(legacyKey);
+  } catch {
+    /* storage may be unavailable */
+  }
+  renderRecent();
+}
+
 function renderRecent() {
   const items = readRecent();
   recentWrap.innerHTML = '';
@@ -135,10 +147,20 @@ function renderRecent() {
     chip.title = item.url;
     chip.addEventListener('click', () => {
       urlInput.value = item.url;
+      updateClearButton();
       go(item.url);
     });
     recentWrap.appendChild(chip);
   }
+
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'chip recent-clear';
+  clear.textContent = 'Clear';
+  clear.title = 'Clear recent links';
+  clear.setAttribute('aria-label', 'Clear recent links');
+  clear.addEventListener('click', clearRecent);
+  recentWrap.appendChild(clear);
 }
 
 function remember(url, label) {
@@ -259,12 +281,17 @@ function render(data) {
   currentData = data;
 
   const avatar = $('#resAvatar');
-  avatar.hidden = !data.author.avatar;
-  avatar.src = data.author.avatar || '';
-  avatar.alt = data.author.nickname ? `${data.author.nickname} avatar` : '';
   avatar.onerror = () => {
     avatar.hidden = true;
   };
+  avatar.alt = data.author.nickname ? `${data.author.nickname} avatar` : '';
+  if (data.author.avatar) {
+    avatar.src = data.author.avatar;
+    avatar.hidden = false;
+  } else {
+    avatar.removeAttribute('src');
+    avatar.hidden = true;
+  }
 
   $('#resNickname').textContent = data.author.nickname || 'Facebook creator';
   $('#resUsername').textContent = data.author.username ? `@${data.author.username}` : '';
@@ -328,7 +355,7 @@ async function go(raw) {
   const value = String(raw || '').trim();
   if (!value) {
     urlInput.focus();
-    toast('Paste a Facebook link first.');
+    showError('Paste a Facebook video or reel link.');
     return;
   }
 
@@ -356,7 +383,12 @@ async function go(raw) {
 
     if (!data) throw new Error('The server gave an unexpected response. Please try again.');
     if (!response.ok || !data.ok) {
-      throw new Error(data.error || 'Could not fetch this post.');
+      throw new Error(
+      (typeof data.error === 'string' && data.error) ||
+        (data.error && data.error.message) ||
+        data.message ||
+        'Could not fetch this post.'
+    );
     }
 
     render(data);
@@ -371,10 +403,10 @@ async function go(raw) {
   } catch (error) {
     if (error.name === 'AbortError') return;
     const message = error.message || 'Something went wrong. Please try again.';
+    // One inline message under the input; no duplicate toast and no forced
+    // scroll away from the box.
     showError(message);
-    toast(message, 4600);
-    skeleton.hidden = true;
-    errorBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    urlInput.focus({ preventScroll: true });
   } finally {
     if (controller === mine) {
       controller = null;
@@ -393,6 +425,11 @@ form.addEventListener('submit', (event) => {
   go(urlInput.value);
 });
 
+urlInput.addEventListener('input', () => {
+  updateClearButton();
+  if (!errorBox.hidden) clearError();
+});
+
 pasteBtn.addEventListener('click', async () => {
   if (!navigator.clipboard || !navigator.clipboard.readText) {
     urlInput.focus();
@@ -407,11 +444,34 @@ pasteBtn.addEventListener('click', async () => {
       return;
     }
     urlInput.value = text;
+    updateClearButton();
     go(text);
   } catch {
     urlInput.focus();
     toast('Clipboard access was blocked — press Ctrl+V to paste.');
   }
+});
+
+function updateClearButton() {
+  if (clearBtn) clearBtn.hidden = !urlInput.value;
+}
+
+if (clearBtn) {
+  clearBtn.addEventListener('click', () => {
+    urlInput.value = '';
+    updateClearButton();
+    if (!errorBox.hidden) clearError();
+    if (typeof updateDetected === 'function') updateDetected();
+    urlInput.focus();
+  });
+}
+
+urlInput.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !urlInput.value) return;
+  urlInput.value = '';
+  updateClearButton();
+  if (!errorBox.hidden) clearError();
+  if (typeof updateDetected === 'function') updateDetected();
 });
 
 copyBtn.addEventListener('click', async () => {
@@ -434,3 +494,4 @@ document.addEventListener('keydown', (event) => {
 });
 
 renderRecent();
+updateClearButton();

@@ -239,6 +239,9 @@ const COOKIE_SOURCES = {
 // uploaded cookie files per platform can be rotated randomly.
 const cookieSnapshots = new Map();
 const cookieLastCheck = new Map();
+// Signature (mtime:size) of the last invalid cookie file we warned about, so a
+// bad export is reported once instead of on every resolve.
+const cookieInvalidNotice = new Map();
 
 // Resolved fresh on every call (env-driven), so COOKIES_UPLOAD_DIR changes
 // and read-only fallbacks take effect without a restart. This never creates
@@ -415,11 +418,20 @@ function refreshCookieAccount(platform, account, options = {}) {
 
   const entries = parseCookieFile(content, platform);
   if (!entries.length || !cookieFileHasSession(entries, platform)) {
-    console.warn(
-      `[cookies] ${platform}/${account.id} cookies file has no usable session cookie; keeping the previous snapshot`
-    );
+    const signature = `${stat.mtimeMs}:${stat.size}`;
+    if (cookieInvalidNotice.get(key) !== signature) {
+      cookieInvalidNotice.set(key, signature);
+      console.warn(
+        `[cookies] ${platform}/${account.id} cookies file has no usable session cookie; ${
+          current
+            ? 'keeping the previous snapshot'
+            : 'ignoring it until a valid export is provided'
+        }`
+      );
+    }
     return current;
   }
+  cookieInvalidNotice.delete(key);
   const lines = entries.map((entry) => entry.line);
   const hash = crypto
     .createHash('sha256')
@@ -626,6 +638,9 @@ const NUMBER_SETTINGS = {
   BOXLAND_TOTAL_TIMEOUT_MS: [5000, 60000],
   BOXLAND_MAX_CONCURRENCY: [1, 8],
   BOXLAND_DAILY_LIMIT_PER_KEY: [1, 100000],
+  COBALT_TIMEOUT_MS: [2000, 30000],
+  TIKWM_TIMEOUT_MS: [2000, 30000],
+  TIKTOK_TUNNEL_ATTEMPTS: [1, 5],
   MEDIA_TIMEOUT_MS: [5000, 3600000],
   RESOLVE_CACHE_TTL_MS: [0, 600000],
   YT_DLP_CACHE_TTL_MS: [0, 3600000],
@@ -665,11 +680,41 @@ function storeAdminSettings(next) {
   adminSettings = next && typeof next === 'object' ? next : {};
   const target = adminSettingsPath();
   const payload = JSON.stringify(adminSettings, null, 2) + '\n';
+  let tmpPath = '';
   try {
-    const tmpPath = `${target}.tmp-${process.pid}`;
+    // A unique temp name keeps overlapping saves from clobbering each other.
+    tmpPath = `${target}.tmp-${process.pid}-${Date.now()}-${crypto
+      .randomBytes(4)
+      .toString('hex')}`;
     fs.writeFileSync(tmpPath, payload, { mode: 0o600 });
-    fs.renameSync(tmpPath, target);
+    // On Windows a virus scanner or indexer can briefly hold the just-written
+    // temp file, making rename fail with EPERM/EBUSY. Retry briefly before
+    // falling back to the tmpfs copy (which would not survive a restart).
+    let renameError = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        fs.renameSync(tmpPath, target);
+        renameError = null;
+        tmpPath = '';
+        break;
+      } catch (error) {
+        renameError = error;
+        const retryable =
+          process.platform === 'win32' &&
+          ['EPERM', 'EBUSY', 'EACCES'].includes(error && error.code);
+        if (!retryable) break;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (attempt + 1));
+      }
+    }
+    if (renameError) throw renameError;
   } catch (error) {
+    if (tmpPath) {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        /* best effort cleanup */
+      }
+    }
     // Read-only app dir (e.g. Docker without a volume): fall back to tmpfs.
     try {
       const fallback = path.join(
@@ -709,6 +754,33 @@ function applyAdminSettings() {
     BOXLAND_ENABLED &&
     BOXLAND_API_KEYS.length > 0 &&
     BOXLAND_API_BASES.length > 0;
+
+  COBALT_ENABLED = settingEnabled('COBALT_ENABLED');
+  COBALT_API_URLS = normalizeCobaltEndpoints(
+    adminSetting('COBALT_API_URLS') ||
+      adminSetting('COBALT_API_URL') ||
+      COBALT_DEFAULT_URLS.join(',')
+  );
+  if (!COBALT_API_URLS.length) {
+    COBALT_API_URLS = normalizeCobaltEndpoints(COBALT_DEFAULT_URLS);
+  }
+  COBALT_API_KEY = String(adminSetting('COBALT_API_KEY') || '').trim();
+  COBALT_TIMEOUT_MS = boundedSettingNumber('COBALT_TIMEOUT_MS', COBALT_TIMEOUT_MS);
+  COBALT_CONFIGURED = COBALT_ENABLED && COBALT_API_URLS.length > 0;
+
+  TIKWM_ENABLED = settingEnabled('TIKWM_ENABLED');
+  TIKWM_API_URL =
+    normalizeTikwmApiUrl(adminSetting('TIKWM_API_URL')) || TIKWM_DEFAULT_API_URL;
+  TIKWM_CONFIGURED = TIKWM_ENABLED && Boolean(TIKWM_API_URL);
+  TIKWM_TIMEOUT_MS = boundedSettingNumber('TIKWM_TIMEOUT_MS', TIKWM_TIMEOUT_MS);
+  TIKTOK_TUNNEL_ATTEMPTS = boundedSettingNumber(
+    'TIKTOK_TUNNEL_ATTEMPTS',
+    TIKTOK_TUNNEL_ATTEMPTS
+  );
+  PARALLEL_RACING_ENABLED = settingEnabled('PARALLEL_RACING_ENABLED');
+  YT_DLP_ENABLED = settingEnabled('YT_DLP_ENABLED');
+  PROVIDER_ACCESS = normalizeProviderAccess(adminSetting('PROVIDER_ACCESS'));
+  PLATFORM_PARALLEL = normalizePlatformParallel(adminSetting('PLATFORM_PARALLEL'));
 
   BTCH_API_ENABLED = settingEnabled('BTCH_API_ENABLED');
   BTCH_API_BASE_URL = normalizeBtchBaseUrl(
@@ -976,45 +1048,105 @@ function requestOrigin(req) {
   return `${proto}://${host || 'localhost'}`;
 }
 
+// Bare hostname of the current request (no port), honouring X-Forwarded-Host
+// only when proxies are trusted. Used for canonical-host redirects.
+function requestHostname(req) {
+  let host = String((req && req.headers && req.headers.host) || '');
+  if (TRUST_PROXY && req && req.headers) {
+    const forwarded = String(req.headers['x-forwarded-host'] || '')
+      .split(',')[0]
+      .trim();
+    if (forwarded) host = forwarded;
+  }
+  host = host.trim().toLowerCase();
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']');
+    return end >= 0 ? host.slice(1, end) : host;
+  }
+  return host.split(':')[0];
+}
+
+// One-hop canonical redirect for page URLs: www <-> apex (only when a public
+// origin is configured) and trailing slash -> no slash, combined into a
+// single 301. Returns the Location value, or null when no redirect applies.
+// API paths and files (anything with an extension) are never redirected.
+function canonicalRedirectLocation({ method, pathname, search, host, publicOrigin }) {
+  if (method !== 'GET' && method !== 'HEAD') return null;
+  const path = String(pathname || '/');
+  if (path === '/api' || path.startsWith('/api/')) return null;
+  const lastSegment = path.slice(path.lastIndexOf('/') + 1);
+  if (lastSegment.includes('.')) return null;
+  const trimmed = path.length > 1 ? path.replace(/\/+$/, '') || '/' : path;
+  const query = String(search || '');
+
+  const origin = String(publicOrigin || '').replace(/\/+$/, '');
+  if (origin) {
+    let pubHost = '';
+    try {
+      pubHost = new URL(origin).hostname.toLowerCase();
+    } catch {
+      pubHost = '';
+    }
+    const reqHost = String(host || '').toLowerCase();
+    const bareOf = (h) => (h.startsWith('www.') ? h.slice(4) : h);
+    if (pubHost && reqHost && bareOf(reqHost) === bareOf(pubHost) && reqHost !== pubHost) {
+      return origin + trimmed + query;
+    }
+  }
+
+  if (trimmed !== path) return trimmed + query;
+  return null;
+}
+
 const SEO_PAGES = {
   '/': {
     keywords:
-      'tiktok downloader, tiktok video downloader, download tiktok without watermark, tiktok mp4 download, tiktok audio download, save tiktok video, no watermark tiktok',
+      'free social media downloader, all in one social media downloader, social media video downloader, online video downloader, photo downloader, video downloader without watermark, tiktok downloader, instagram downloader, facebook downloader, pinterest downloader, threads downloader, vk downloader, vimeo downloader, dailymotion downloader',
     breadcrumb: null,
+  },
+  '/tiktok': {
+    keywords:
+      'tiktok downloader, tiktok video downloader, download tiktok video without watermark, tiktok downloader no watermark hd, tiktok downloader free online, tiktok mp4 download, tiktok audio download, tiktok mp3 download, tiktok sound downloader, save tiktok video, tiktok photo downloader',
+    breadcrumb: 'TikTok Downloader',
+  },
+  '/tiktok-mp3': {
+    keywords:
+      'tiktok mp3 downloader, tiktok to mp3, tiktok mp3 download, tiktok sound downloader, tiktok audio download, tiktok mp3 download without watermark, convert tiktok to mp3, tiktok music download, tiktok mp3 converter online',
+    breadcrumb: 'TikTok MP3 Downloader',
   },
   '/pinterest': {
     keywords:
-      'pinterest video downloader, pinterest image downloader, pinterest pin downloader, download pinterest video, save pinterest video, pinterest mp4 download',
+      'pinterest video downloader, pinterest video downloader hd, pinterest image downloader, pinterest photo downloader, high quality pinterest image downloader, pinterest pin downloader, download pinterest video online, save pinterest video, pinterest mp4 download',
     breadcrumb: 'Pinterest Downloader',
   },
   '/facebook': {
     keywords:
-      'facebook video downloader, facebook reel downloader, download facebook video, facebook hd video download, fb video download, save facebook reel',
+      'facebook video downloader, facebook video downloader without watermark, facebook reels downloader, facebook reels downloader without watermark, facebook video downloader online hd, download facebook video, fb video download, save facebook reel, fb.watch downloader',
     breadcrumb: 'Facebook Downloader',
   },
   '/threads': {
     keywords:
-      'threads video downloader, download threads video, threads photo downloader, threads carousel download, save threads post',
+      'threads video downloader, threads video downloader without watermark, threads video downloader online, threads photo downloader, threads video download, threads carousel download, save threads video, threads post downloader',
     breadcrumb: 'Threads Downloader',
   },
   '/instagram': {
     keywords:
-      'instagram video downloader, instagram reel downloader, download instagram video, instagram photo downloader, instagram carousel download, save instagram reel',
+      'instagram downloader, instagram video downloader, instagram video downloader without watermark, instagram reels downloader, instagram reels downloader without watermark, instagram photo downloader, instagram photo downloader full resolution, instagram carousel download, save instagram reel, download instagram video online',
     breadcrumb: 'Instagram Downloader',
   },
   '/vk': {
     keywords:
-      'vk video downloader, download vk video, vk video download, vk mp4 download, save vk video, vkvideo downloader, vk clip downloader',
+      'vk video downloader, vk video downloader online, vk video downloader hd, vk video downloader mp4, download vk video, save vk video, vkvideo downloader, vk clip downloader, vk video download free',
     breadcrumb: 'VK Video Downloader',
   },
   '/vimeo': {
     keywords:
-      'vimeo video downloader, download vimeo video, vimeo mp4 download, save vimeo video, vimeo hd downloader, vimeo video download online',
+      'vimeo video downloader, vimeo video downloader online, vimeo video downloader free, vimeo video download hd, vimeo mp4 download, player.vimeo.com downloader, save vimeo video, vimeo 4k downloader',
     breadcrumb: 'Vimeo Video Downloader',
   },
   '/dailymotion': {
     keywords:
-      'dailymotion video downloader, download dailymotion video, dailymotion mp4 download, save dailymotion video, dailymotion hd downloader, dai.ly downloader',
+      'dailymotion video downloader, dailymotion downloader online, dailymotion video downloader hd, dailymotion downloader mp4, dailymotion downloader free, download dailymotion video, save dailymotion video, dai.ly downloader',
     breadcrumb: 'Dailymotion Video Downloader',
   },
   '/about': {
@@ -1063,23 +1195,31 @@ function buildHeadExtras(req, requestUrl) {
   const page = SEO_PAGES[pathname] || SEO_PAGES['/'];
   const parts = [];
 
-  if (page.keywords) {
+  if (pathname !== '/404' && page.keywords) {
     parts.push(`<meta name="keywords" content="${escapeHtml(page.keywords)}">`);
   }
 
   parts.push(
     '<meta name="application-name" content="FastMediaDL">',
     '<meta name="apple-mobile-web-app-title" content="FastMediaDL">',
-    '<meta name="color-scheme" content="dark light">',
-    '<meta name="format-detection" content="telephone=no">',
-    `<link rel="alternate" hreflang="en" href="${escapeHtml(origin + pathname)}">`,
-    `<link rel="alternate" hreflang="x-default" href="${escapeHtml(origin + pathname)}">`,
+    '<meta name="color-scheme" content="light">',
+    '<meta name="format-detection" content="telephone=no">'
+  );
+  // The 404 page has no addressable language alternate; keep hreflang on
+  // real pages only.
+  if (pathname !== '/404') {
+    parts.push(
+      `<link rel="alternate" hreflang="en" href="${escapeHtml(origin + pathname)}">`,
+      `<link rel="alternate" hreflang="x-default" href="${escapeHtml(origin + pathname)}">`
+    );
+  }
+  parts.push(
     `<link rel="sitemap" type="application/xml" href="${escapeHtml(origin + '/sitemap.xml')}">`,
     '<meta property="og:image:type" content="image/png">',
     `<meta property="og:image:secure_url" content="${escapeHtml(origin + '/og-image.png')}">`,
-    '<meta name="twitter:image:alt" content="FastMediaDL — free TikTok, Pinterest, Facebook, Threads, Instagram, VK, Vimeo and Dailymotion media downloaders">',
-    '<link rel="apple-touch-icon" sizes="512x512" href="/logo-512.png">',
-    '<link rel="icon" type="image/png" sizes="512x512" href="/logo-512.png">',
+    '<meta name="twitter:image:alt" content="FastMediaDL — free downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion">',
+    '<link rel="apple-touch-icon" sizes="512x512" href="/logo-512.png?v=3">',
+    '<link rel="icon" type="image/png" sizes="512x512" href="/logo-512.png?v=3">',
     jsonLdScript({
       '@context': 'https://schema.org',
       '@type': 'Organization',
@@ -1090,7 +1230,7 @@ function buildHeadExtras(req, requestUrl) {
       url: `${origin}/`,
       logo: `${origin}/logo-512.png`,
       description:
-        'Free, no-login downloaders for TikTok, Pinterest, Facebook, Threads, Instagram, VK, Vimeo and Dailymotion media.',
+        'Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion media.',
       email: CONTACT_EMAIL,
       contactPoint: {
         '@type': 'ContactPoint',
@@ -1111,7 +1251,7 @@ function buildHeadExtras(req, requestUrl) {
         alternateName: 'Fast Media DL',
         url: `${origin}/`,
         description:
-          'Free, no-login downloaders for TikTok, Pinterest, Facebook, Threads, Instagram, VK, Vimeo and Dailymotion media.',
+          'Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion media.',
         inLanguage: 'en',
         publisher: { '@id': `${origin}/#organization` },
       })
@@ -1155,7 +1295,9 @@ function buildHeadExtras(req, requestUrl) {
     parts.push(
       `<meta name="google-adsense-account" content="${escapeHtml(ADSENSE_CLIENT)}">`,
       '<link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin>',
-      '<script src="/consent.js" defer></script>',
+      // Must run (not defer/async) before the async AdSense tag so Consent
+      // Mode v2 defaults are set to denied before any Google script loads.
+      '<script src="/consent.js"></script>',
       `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(
         ADSENSE_CLIENT
       )}" crossorigin="anonymous"></script>`
@@ -1269,6 +1411,8 @@ function buildRobotsTxt(origin) {
 function buildSitemap(origin) {
   const pages = [
     ['/', 'weekly', '1.0'],
+    ['/tiktok', 'weekly', '0.9'],
+    ['/tiktok-mp3', 'weekly', '0.9'],
     ['/pinterest', 'weekly', '0.9'],
     ['/facebook', 'weekly', '0.9'],
     ['/threads', 'weekly', '0.9'],
@@ -1282,9 +1426,22 @@ function buildSitemap(origin) {
     ['/terms', 'yearly', '0.3'],
     ['/dmca', 'yearly', '0.3'],
   ];
-  const lastmod = new Date().toISOString().slice(0, 10);
+  // Real per-page lastmod: the public HTML file's modification date, so
+  // pages that changed more recently report a newer date. Falls back to
+  // today only when the file cannot be stat'ed.
+  const fallbackLastmod = new Date().toISOString().slice(0, 10);
+  const pageLastmod = (page) => {
+    const file = page === '/' ? 'index.html' : `${page.slice(1)}.html`;
+    try {
+      return fs.statSync(path.join(PUBLIC_DIR, file)).mtime.toISOString().slice(0, 10);
+    } catch {
+      return fallbackLastmod;
+    }
+  };
   const imagePages = new Set([
     '/',
+    '/tiktok',
+    '/tiktok-mp3',
     '/pinterest',
     '/facebook',
     '/threads',
@@ -1294,7 +1451,9 @@ function buildSitemap(origin) {
     '/dailymotion',
   ]);
   const imageTitles = {
-    '/': 'FastMediaDL TikTok video downloader',
+    '/': 'FastMediaDL free social media video and photo downloader',
+    '/tiktok': 'FastMediaDL TikTok video downloader',
+    '/tiktok-mp3': 'FastMediaDL TikTok MP3 downloader',
     '/pinterest': 'FastMediaDL Pinterest video and image downloader',
     '/facebook': 'FastMediaDL Facebook video and reel downloader',
     '/threads': 'FastMediaDL Threads video and photo downloader',
@@ -1322,7 +1481,7 @@ function buildSitemap(origin) {
       return (
         '  <url>\n' +
         `    <loc>${escapeXml(origin + page)}</loc>\n` +
-        `    <lastmod>${lastmod}</lastmod>\n` +
+        `    <lastmod>${pageLastmod(page)}</lastmod>\n` +
         `    <changefreq>${changefreq}</changefreq>\n` +
         `    <priority>${priority}</priority>` +
         image +
@@ -1420,8 +1579,37 @@ function sendJson(res, req, status, payload) {
   sendCompressed(res, req, status, 'application/json; charset=utf-8', body, 'no-store');
 }
 
-function notFound(res, req) {
+async function notFound(res, req, pathnameHint) {
   setSecurityHeaders(res);
+  let pathname = pathnameHint || '';
+  if (!pathname) {
+    try {
+      pathname = new URL(req.url, 'http://localhost').pathname;
+    } catch {
+      pathname = '';
+    }
+  }
+  const method = String(req.method || 'GET').toUpperCase();
+  const lastSegment = pathname.slice(pathname.lastIndexOf('/') + 1);
+  const looksLikePage =
+    (method === 'GET' || method === 'HEAD') &&
+    pathname &&
+    !pathname.startsWith('/api/') &&
+    pathname !== '/api' &&
+    (pathname === '/404.html' || !lastSegment.includes('.'));
+  if (looksLikePage) {
+    try {
+      const raw = await fsp.readFile(path.join(PUBLIC_DIR, '404.html'));
+      const body = Buffer.from(
+        injectSiteHtml(raw.toString('utf8'), req, new URL('http://localhost/404')),
+        'utf8'
+      );
+      sendCompressed(res, req, 404, 'text/html; charset=utf-8', body, 'no-store');
+      return;
+    } catch {
+      /* fall through to the plain-text response */
+    }
+  }
   sendCompressed(res, req, 404, 'text/plain; charset=utf-8', 'Not found');
 }
 
@@ -1567,6 +1755,328 @@ function normalizeThreadsApiUrl(rawValue) {
 let THREADS_API_URL = normalizeThreadsApiUrl(
   process.env.THREADS_API_URL || 'https://backend1.tioo.eu.org/threads'
 );
+
+// --- Cobalt (multi-instance resolver raced with platform resolvers) + tikwm --
+// Ported from downloader-social: cobalt instances (public ones plus any
+// self-hosted endpoints configured here) are asked in parallel with the
+// platform's existing resolver chain; tikwm is TikTok's dedicated API and
+// runs alongside cobalt/Boxland/yt-dlp. Every knob can be changed live in /ui.
+const COBALT_DEFAULT_URLS = [
+  'https://co.otomir23.me/',
+  'https://cobaltapi.cjs.nz/',
+];
+const COBALT_PUBLIC_INSTANCE_KEYS = new Set(
+  COBALT_DEFAULT_URLS.map((value) => value.replace(/\/+$/, ''))
+);
+// Hosts the public cobalt instances answer for (bare registrable domains,
+// matched by suffix). Only the public instances are gated: self-hosted
+// endpoints are tried for every URL.
+const COBALT_SERVICE_HOSTS = [
+  'bilibili.com',
+  'bilibili.tv',
+  'b23.tv',
+  'bsky.app',
+  'dailymotion.com',
+  'dai.ly',
+  'facebook.com',
+  'fb.watch',
+  'instagram.com',
+  'loom.com',
+  'ok.ru',
+  'pin.it',
+  'redd.it',
+  'reddit.com',
+  'rutube.ru',
+  'snapchat.com',
+  'snd.sc',
+  'soundcloud.com',
+  'streamable.com',
+  'tiktok.com',
+  'tumblr.com',
+  'twitch.tv',
+  'twitter.com',
+  'vimeo.com',
+  'vk.com',
+  'vk.ru',
+  'vkvideo.ru',
+  'x.com',
+  'xhslink.com',
+  'xiaohongshu.com',
+  'youtu.be',
+  'youtube.com',
+];
+const COBALT_PINTEREST_HOST = /(^|\.)pinterest\.[a-z]{2,3}(\.[a-z]{2})?$/i;
+const COBALT_COOLDOWN_MS = 5 * 60_000;
+const COBALT_MISS_MS = 2 * 60_000;
+const COBALT_MAX_INSTANCES = 10;
+const COBALT_VIDEO_EXTENSIONS = ['mp4', 'webm', 'mkv', 'mov', 'm4v'];
+const COBALT_IMAGE_EXTENSIONS = [
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+  'heic',
+  'avif',
+];
+const COBALT_AUDIO_EXTENSIONS = ['mp3', 'm4a', 'opus', 'ogg', 'wav', 'flac'];
+const TIKWM_DEFAULT_API_URL = 'https://www.tikwm.com/api/';
+let TIKWM_TIMEOUT_MS = boundedEnvNumber('TIKWM_TIMEOUT_MS', 8000, 2000, 30000);
+const TIKWM_CODEC_PROBE_TIMEOUT_MS = 2500;
+const TIKWM_COMPATIBLE_CODECS = [
+  'avc1',
+  'avc2',
+  'avc3',
+  'hvc1',
+  'hev1',
+  'vp08',
+  'vp09',
+  'av01',
+];
+const TIKTOK_TUNNEL_HEDGE_MS = 1200;
+let TIKTOK_TUNNEL_ATTEMPTS = boundedEnvNumber('TIKTOK_TUNNEL_ATTEMPTS', 3, 1, 5);
+const TIKTOK_META_GRACE_MS = 700;
+const TIKTOK_OEMBED_TIMEOUT_MS = 3000;
+
+const PLATFORM_MEDIA_REFERERS = {
+  tiktok: 'https://www.tiktok.com/',
+  instagram: 'https://www.instagram.com/',
+  facebook: 'https://www.facebook.com/',
+  pinterest: 'https://www.pinterest.com/',
+  threads: 'https://www.threads.com/',
+  vk: 'https://vk.com/',
+  vimeo: 'https://vimeo.com/',
+  dailymotion: 'https://www.dailymotion.com/',
+};
+const VIDEO_ONLY_COBALT_PLATFORMS = new Set([
+  'tiktok',
+  'vk',
+  'vimeo',
+  'dailymotion',
+]);
+
+// Which resolver providers exist for each platform. The admin panel renders
+// one checkbox per entry so any provider can be turned off per platform; the
+// global provider toggles (COBALT_ENABLED, YT_DLP_ENABLED, ...) still act as
+// master switches on top of this matrix.
+const PLATFORM_PROVIDERS = {
+  tiktok: ['boxland', 'tikwm', 'cobalt', 'ytdlp'],
+  instagram: ['omnidl', 'btch', 'cobalt', 'boxland', 'ytdlp'],
+  facebook: ['omnidl', 'btch', 'cobalt', 'boxland', 'ytdlp'],
+  pinterest: ['omnidl', 'btch', 'cobalt', 'pinterest', 'boxland', 'ytdlp'],
+  threads: ['threads-api', 'omnidl', 'cobalt', 'ytdlp'],
+  vk: ['vk-scrape', 'cobalt', 'ytdlp'],
+  vimeo: ['vimeo-api', 'cobalt', 'ytdlp'],
+  dailymotion: ['dailymotion-api', 'dailymotion-official', 'cobalt', 'ytdlp'],
+};
+
+function defaultProviderAccess() {
+  const access = {};
+  for (const [platform, providers] of Object.entries(PLATFORM_PROVIDERS)) {
+    access[platform] = {};
+    for (const provider of providers) access[platform][provider] = true;
+  }
+  return access;
+}
+
+function normalizeProviderAccess(raw) {
+  let source = raw;
+  if (typeof source === 'string') {
+    const text = source.trim();
+    if (!text) source = null;
+    else {
+      try {
+        source = JSON.parse(text);
+      } catch {
+        source = null;
+      }
+    }
+  }
+  const access = defaultProviderAccess();
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return access;
+  }
+  for (const [platform, providers] of Object.entries(PLATFORM_PROVIDERS)) {
+    const entry = source[platform];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    for (const provider of providers) {
+      const value = entry[provider];
+      if (typeof value === 'boolean') access[platform][provider] = value;
+      else if (value === 'false' || value === 0 || value === '0') {
+        access[platform][provider] = false;
+      } else if (value === 'true' || value === 1 || value === '1') {
+        access[platform][provider] = true;
+      }
+    }
+  }
+  return access;
+}
+
+let PARALLEL_RACING_ENABLED = !envDisabled(process.env.PARALLEL_RACING_ENABLED);
+let YT_DLP_ENABLED = !envDisabled(process.env.YT_DLP_ENABLED);
+let PROVIDER_ACCESS = normalizeProviderAccess(process.env.PROVIDER_ACCESS);
+
+function defaultPlatformParallel() {
+  const parallel = {};
+  for (const platform of Object.keys(PLATFORM_PROVIDERS)) parallel[platform] = true;
+  return parallel;
+}
+
+function normalizePlatformParallel(raw) {
+  let source = raw;
+  if (typeof source === 'string') {
+    const text = source.trim();
+    if (!text) source = null;
+    else {
+      try {
+        source = JSON.parse(text);
+      } catch {
+        source = null;
+      }
+    }
+  }
+  const parallel = defaultPlatformParallel();
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return parallel;
+  }
+  for (const platform of Object.keys(PLATFORM_PROVIDERS)) {
+    const value = source[platform];
+    if (typeof value === 'boolean') parallel[platform] = value;
+    else if (value === 'false' || value === 0 || value === '0') parallel[platform] = false;
+    else if (value === 'true' || value === 1 || value === '1') parallel[platform] = true;
+  }
+  return parallel;
+}
+
+let PLATFORM_PARALLEL = normalizePlatformParallel(process.env.PLATFORM_PARALLEL);
+
+function providerAllowed(platform, provider) {
+  const entry = PROVIDER_ACCESS && PROVIDER_ACCESS[platform];
+  if (!entry) return true;
+  return entry[provider] !== false;
+}
+
+// True when providers for this platform may race concurrently. The global
+// switch turns racing off for every platform; PLATFORM_PARALLEL can stop it
+// for one platform at a time (those providers then run one at a time).
+function parallelRacingEnabled(platform) {
+  if (!PARALLEL_RACING_ENABLED) return false;
+  if (platform && PLATFORM_PARALLEL && PLATFORM_PARALLEL[platform] === false) {
+    return false;
+  }
+  return true;
+}
+
+function cobaltInstanceKey(instance) {
+  return String(instance || '').trim().replace(/\/+$/, '');
+}
+
+function normalizeCobaltEndpoint(value) {
+  const raw = String(value || '').trim().replace(/\/+$/, '');
+  if (!raw) return null;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  if (url.search || url.hash) return null;
+  if (isPrivateOrLocalHost(url.hostname)) return null;
+  return raw;
+}
+
+function normalizeCobaltEndpoints(rawValue) {
+  if (rawValue === undefined || rawValue === null) return [];
+  const values = (Array.isArray(rawValue) ? rawValue : [rawValue]).flatMap(
+    (item) => envList(item)
+  );
+  const out = [];
+  const seen = new Set();
+  for (const value of values) {
+    const normalized = normalizeCobaltEndpoint(value);
+    if (!normalized) continue;
+    const key = cobaltInstanceKey(normalized);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(normalized);
+    if (out.length >= COBALT_MAX_INSTANCES) break;
+  }
+  return out;
+}
+
+function normalizeTikwmApiUrl(rawValue) {
+  const raw = String(rawValue || '').trim();
+  if (!raw) return '';
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return '';
+  }
+  if (url.protocol !== 'https:') return '';
+  if (url.username || url.password) return '';
+  if (url.search || url.hash) return '';
+  if (isPrivateOrLocalHost(url.hostname)) return '';
+  return raw;
+}
+
+function publicCobaltServes(url) {
+  let hostname;
+  try {
+    hostname = new URL(String(url || '')).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (COBALT_PINTEREST_HOST.test(hostname)) return true;
+  return COBALT_SERVICE_HOSTS.some(
+    (host) => hostname === host || hostname.endsWith(`.${host}`)
+  );
+}
+
+function isInstagramUrl(url) {
+  let hostname;
+  try {
+    hostname = new URL(String(url || '')).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return (
+    hostname === 'instagram.com' ||
+    hostname.endsWith('.instagram.com') ||
+    hostname === 'instagr.am' ||
+    hostname.endsWith('.instagr.am')
+  );
+}
+
+function cobaltMediaKind(filename) {
+  if (typeof filename !== 'string') return 'unknown';
+  const ext = (filename.match(/\.([A-Za-z0-9]+)$/)?.[1] || '').toLowerCase();
+  if (!ext) return 'unknown';
+  if (COBALT_VIDEO_EXTENSIONS.includes(ext)) return 'video';
+  if (COBALT_IMAGE_EXTENSIONS.includes(ext)) return 'image';
+  if (COBALT_AUDIO_EXTENSIONS.includes(ext)) return 'audio';
+  return 'unknown';
+}
+
+let COBALT_ENABLED = !envDisabled(process.env.COBALT_ENABLED);
+let COBALT_TIMEOUT_MS = boundedEnvNumber('COBALT_TIMEOUT_MS', 15000, 2000, 30000);
+let COBALT_API_URLS = normalizeCobaltEndpoints(
+  process.env.COBALT_API_URLS ||
+    process.env.COBALT_API_URL ||
+    COBALT_DEFAULT_URLS.join(',')
+);
+if (!COBALT_API_URLS.length) {
+  COBALT_API_URLS = normalizeCobaltEndpoints(COBALT_DEFAULT_URLS);
+}
+let COBALT_API_KEY = String(process.env.COBALT_API_KEY || '').trim();
+let COBALT_CONFIGURED = COBALT_ENABLED && COBALT_API_URLS.length > 0;
+
+let TIKWM_ENABLED = !envDisabled(process.env.TIKWM_ENABLED);
+let TIKWM_API_URL =
+  normalizeTikwmApiUrl(process.env.TIKWM_API_URL) || TIKWM_DEFAULT_API_URL;
+let TIKWM_CONFIGURED = TIKWM_ENABLED && Boolean(TIKWM_API_URL);
 
 let RESOLVE_CACHE_TTL_MS = boundedEnvNumber('RESOLVE_CACHE_TTL_MS', 120000, 0, 600000);
 const MAX_SHORT_LINK_REDIRECTS = 5;
@@ -2810,6 +3320,7 @@ function mapBoxlandPayload(payload, info, options = {}) {
     : proxiedMedia(videoFormat.download, videoName);
 
   let audio = null;
+  const mp3Name = mediaFilename(author.username, id, '', 'mp3');
   if (audioFormat) {
     const audioName = mediaFilename(
       author.username,
@@ -2821,6 +3332,51 @@ function mapBoxlandPayload(payload, info, options = {}) {
       url: mediaProxy(audioFormat.download),
       download: proxiedMedia(audioFormat.download, audioName),
       title: '',
+    };
+    if (ffmpegAvailable) {
+      if (String(audioFormat.ext).toLowerCase() === 'mp3') {
+        // Boxland already returns a real MP3 file — no transcoding needed.
+        audio.mp3Url = audio.url;
+        audio.mp3 = audio.download;
+      } else {
+        // Other audio containers (m4a, aac, …) are transcoded to MP3 on
+        // demand by the direct-audio token handler.
+        const mp3Token = storeYtDlpMedia({
+          kind: 'direct-audio',
+          platform: source,
+          directAudioUrl: audioFormat.download,
+          // Only used if Boxland's audio URL fails at download time.
+          inputUrl: String((info && info.normalizedUrl) || ''),
+          ext: audioFormat.ext,
+          filename: audioName,
+          audioOnly: true,
+        });
+        const mp3Url = `/api/ytdlp/media?t=${mp3Token}&fmt=mp3`;
+        audio.mp3Url = mp3Url;
+        audio.mp3 = `${mp3Url}&dl=1&fn=${encodeURIComponent(mp3Name)}`;
+      }
+    }
+  } else if (ffmpegAvailable && videoFormat.hasAudio) {
+    // Combined Boxland video with no separate audio format: keep a token for
+    // its stream so the MP3 handler can extract the soundtrack on demand.
+    const mp3Token = storeYtDlpMedia({
+      kind: 'direct-audio',
+      platform: source,
+      directAudioUrl: videoFormat.download,
+      inputUrl: String((info && info.normalizedUrl) || ''),
+      ext: videoExt,
+      filename: videoName,
+      audioOnly: true,
+    });
+    const mp3Url = `/api/ytdlp/media?t=${mp3Token}&fmt=mp3`;
+    const mp3Download = `${mp3Url}&dl=1&fn=${encodeURIComponent(mp3Name)}`;
+    audio = {
+      url: mp3Url,
+      download: mp3Download,
+      mp3: mp3Download,
+      mp3Url,
+      title: '',
+      converted: true,
     };
   }
 
@@ -2979,6 +3535,7 @@ async function resolveViaBoxland(info) {
   if (!BOXLAND_CONFIGURED || !info || !BOXLAND_PLATFORMS.has(info.platform)) {
     return null;
   }
+  if (!providerAllowed(info.platform, 'boxland')) return null;
   const label = `${info.platform}-resolve`;
   if (boxlandInFlight >= BOXLAND_MAX_CONCURRENCY) {
     console.warn(`[${label}] boxland busy; falling back to yt-dlp`);
@@ -3251,6 +3808,7 @@ function mapThreadsApiPayload(payload, info) {
 
 async function resolveViaThreadsApi(info) {
   if (!THREADS_API_ENABLED || !THREADS_API_URL) return null;
+  if (!info || !providerAllowed('threads', 'threads-api')) return null;
   let endpoint;
   try {
     endpoint = buildThreadsApiUrl(THREADS_API_URL, info.normalizedUrl);
@@ -3339,26 +3897,41 @@ const PLATFORM_ERROR_MESSAGES = {
 
 // Boxland-first platforms: try every configured Boxland key/endpoint
 // (round-robin starting key), then fall back to yt-dlp + ffmpeg.
-async function resolveBoxlandThenYtDlp(info, message, timeoutMs) {
+async function resolveBoxlandThenYtDlp(info, message, timeoutMs, options = {}) {
   maybePruneMergedTempFiles();
   const started = Date.now();
   const label = `${info.platform}-resolve`;
+  const boxlandAllowed =
+    BOXLAND_CONFIGURED && providerAllowed(info.platform, 'boxland');
+  const ytdlpAllowed =
+    YT_DLP_ENABLED && providerAllowed(info.platform, 'ytdlp');
 
-  try {
-    const data = await resolveViaBoxland(info);
-    if (data && !isSilentVideoData(data)) return data;
-    if (data) {
-      // Boxland returned a video with no audio track and no separate audio
-      // file to merge — yt-dlp may still find (and merge) the audio.
+  if (boxlandAllowed) {
+    try {
+      const data = await resolveViaBoxland(info);
+      if (data && !isSilentVideoData(data)) return data;
+      if (data) {
+        // Boxland returned a video with no audio track and no separate audio
+        // file to merge - yt-dlp may still find (and merge) the audio.
+        console.warn(
+          `[${label}] provider=boxland status=silent_video; trying yt-dlp merge`
+        );
+      }
+    } catch (error) {
       console.warn(
-        `[${label}] provider=boxland status=silent_video; trying yt-dlp merge`
+        `[${label}] boxland failed unexpectedly:`,
+        String((error && error.message) || '').slice(0, 200)
       );
     }
-  } catch (error) {
+  }
+  if (options.signal && options.signal.aborted) {
+    throw new ApiError(502, message, 'NO_MEDIA');
+  }
+  if (!ytdlpAllowed) {
     console.warn(
-      `[${label}] boxland failed unexpectedly:`,
-      String((error && error.message) || '').slice(0, 200)
+      `[${label}] provider=boxland status=disabled_or_empty; yt-dlp disabled for ${info.platform}`
     );
+    throw new ApiError(502, message, 'NO_MEDIA');
   }
 
   const fallbackStarted = Date.now();
@@ -3366,7 +3939,8 @@ async function resolveBoxlandThenYtDlp(info, message, timeoutMs) {
     const data = await resolveViaYtDlp(
       info.platform,
       info.normalizedUrl,
-      timeoutMs
+      timeoutMs,
+      options.signal ? { signal: options.signal } : {}
     );
     console.log(
       `[${label}] provider=ytdlp status=success durationMs=${
@@ -4329,11 +4903,21 @@ function runGalleryDl(inputUrl, timeoutMs, options = {}) {
         '1-31',
         '-o',
         'extractor.tiktok.audio=false',
+      ];
+      // Instagram/Facebook photo posts can carry a separate music track;
+      // gallery-dl only emits it (as its own file row) when audio is
+      // enabled. "merged" keeps the direct audio URL in the row so it can
+      // be muxed onto the still image.
+      if (options.audio) {
+        args.push('-o', 'extractor.instagram.audio=merged');
+        args.push('-o', 'extractor.facebook.audio=merged');
+      }
+      args.push(
         '-o',
         'extractor.retries=1',
         '-o',
-        'extractor.timeout=20',
-      ];
+        'extractor.timeout=20'
+      );
       if (options.cookiesPath) args.push('--cookies', options.cookiesPath);
       args.push('--', inputUrl);
       child = spawn(GALLERY_DL_PATH, args, {
@@ -4426,8 +5010,10 @@ function runGalleryDl(inputUrl, timeoutMs, options = {}) {
 }
 
 async function resolveViaGalleryDl(info, options = {}) {
-  if (!GALLERY_DL_ENABLED || galleryDlUnavailable) return null;
+  if (!OMNIDL_ENABLED) return null;
   if (!info || info.platform !== 'pinterest') return null;
+  if (!providerAllowed('pinterest', 'omnidl')) return null;
+  if (!GALLERY_DL_ENABLED || galleryDlUnavailable) return null;
   if (galleryDlInFlight >= GALLERY_DL_MAX_CONCURRENT) {
     console.warn('[pinterest-resolve] omnidl busy; trying the next resolver');
     return null;
@@ -4506,6 +5092,7 @@ async function fetchPinterestHtml(info) {
 
 async function resolveViaPinterestPage(info) {
   if (!info || info.platform !== 'pinterest') return null;
+  if (!providerAllowed('pinterest', 'pinterest')) return null;
   const started = Date.now();
   try {
     const html = await fetchPinterestHtml(info);
@@ -4679,7 +5266,14 @@ function buildOmniMedia(info, items, meta = {}, extra = {}) {
     source: info.platform,
     engine: 'omnidl',
     id,
-    type: best && items.length === 1 ? 'video' : 'photos',
+    // A single merged "video" (e.g. an Instagram photo looped over its
+    // music track) built from image item(s) is still a video post.
+    type:
+      best && items.length === 1
+        ? 'video'
+        : best && best.fromImages
+          ? 'video'
+          : 'photos',
     title,
     description,
     createdAt:
@@ -4697,7 +5291,12 @@ function buildOmniMedia(info, items, meta = {}, extra = {}) {
   };
 }
 
-function mapOmniGalleryRows(rows, info) {
+
+function mapOmniGalleryRows(rows, info, options = {}) {
+  const ffmpegAvailable =
+    typeof options.ffmpegAvailable === 'boolean'
+      ? options.ffmpegAvailable
+      : FFMPEG_AVAILABLE;
   let dirMeta = null;
   let firstMeta = null;
   const items = [];
@@ -4720,11 +5319,27 @@ function mapOmniGalleryRows(rows, info) {
         : typeof meta.url === 'string'
           ? meta.url
           : '';
-    // gallery-dl delegates some videos to yt-dlp via a `ytdl:` pseudo-URL;
-    // those are resolved by the yt-dlp stage of this same OmniDL resolver.
+    // gallery-dl delegates some videos/audio to yt-dlp via a `ytdl:`
+    // pseudo-URL; those are resolved by the yt-dlp stage of this same
+    // OmniDL resolver. With audio=merged the direct URL rides in
+    // meta._fallback, which is used when present.
     if (rawUrl.startsWith('ytdl:')) {
-      needsYtDlp = true;
-      continue;
+      const fallbacks = Array.isArray(meta._fallback)
+        ? meta._fallback
+        : typeof meta._fallback === 'string'
+          ? [meta._fallback]
+          : [];
+      const fallback = fallbacks.find(
+        (candidate) =>
+          typeof candidate === 'string' &&
+          !candidate.startsWith('ytdl:') &&
+          isAllowedYtDlpMediaUrl(candidate)
+      );
+      if (!fallback) {
+        needsYtDlp = true;
+        continue;
+      }
+      rawUrl = fallback;
     }
     if (isHlsUrl(rawUrl)) {
       const fallbacks = Array.isArray(meta._fallback)
@@ -4766,6 +5381,25 @@ function mapOmniGalleryRows(rows, info) {
       thumbnail,
       ext,
     };
+    // A row can carry BOTH its own media (a still image) and the post's
+    // music track in meta.audio_url (gallery-dl's progressive_download_url
+    // for uploaded audio on photo posts). Queue the track as an audio item
+    // and still classify the row's own URL below.
+    if (meta.audio_url) {
+      const audioUrl = normalizeMediaUrl(meta.audio_url);
+      if (audioUrl) {
+        audios.push({
+          ...base,
+          url: audioUrl,
+          directUrl: audioUrl,
+          kind: 'audio',
+          audioDuration: meta.audio_duration,
+          ext:
+            extensionWithoutDot(extensionFromUrl(audioUrl, ''), '') ||
+            'm4a',
+        });
+      }
+    }
     if (OMNI_IMAGE_EXTENSIONS.includes(ext)) {
       items.push({ ...base, kind: 'image', ext: ext || 'jpg' });
     } else if (OMNI_AUDIO_EXTENSIONS.includes(ext)) {
@@ -4785,27 +5419,83 @@ function mapOmniGalleryRows(rows, info) {
 
   // Silent video + separate audio row: mux them through ffmpeg via a
   // direct-merge token instead of serving a mute video.
+  // Still photo(s) + separate audio row (Instagram "photo with music"
+  // posts): loop the image(s) over the audio via an image-audio token so
+  // the post is presented as a video, not a silent picture. Both cases
+  // need ffmpeg; without it the audio is dropped (photos stay photos).
   const audioItem = audios[0] || null;
-  for (const item of items) {
-    if (item.kind !== 'video' || item.hasAudio !== false) continue;
-    if (audioItem && FFMPEG_AVAILABLE) {
-      const author = omniAuthor(meta, info);
-      const id = String(meta.post_shortcode || meta.id || info.mediaId || '');
-      const filename = mediaFilename(author.username, id, '', 'mp4');
+  if (audioItem && ffmpegAvailable) {
+    const author = omniAuthor(meta, info);
+    const id = String(meta.post_shortcode || meta.id || info.mediaId || '');
+    const filename = mediaFilename(author.username, id, '', 'mp4');
+    for (const item of items) {
+      if (item.kind === 'video' && item.hasAudio === false) {
+        const token = storeYtDlpMedia({
+          kind: 'direct-merge',
+          platform: info.platform,
+          cookiesPath: cookiesForPlatform(info.platform),
+          directVideoUrl: item.url,
+          directAudioUrl: audioItem.url,
+          inputUrl: info.normalizedUrl,
+          filename,
+          ext: 'mp4',
+        });
+        item.url = `/api/ytdlp/media?t=${token}`;
+        item.download = `/api/ytdlp/media?t=${token}&dl=1&fn=${encodeURIComponent(filename)}`;
+        item.preset = true;
+        item.hasAudio = true;
+      }
+    }
+    const hasVideoItems = items.some((item) => item.kind === 'video');
+    if (!hasVideoItems && items.length) {
       const token = storeYtDlpMedia({
-        kind: 'direct-merge',
+        kind: 'image-audio',
         platform: info.platform,
         cookiesPath: cookiesForPlatform(info.platform),
-        directVideoUrl: item.url,
+        imageUrls: items.map((item) => item.url),
         directAudioUrl: audioItem.url,
         inputUrl: info.normalizedUrl,
         filename,
         ext: 'mp4',
       });
-      item.url = `/api/ytdlp/media?t=${token}`;
-      item.download = `/api/ytdlp/media?t=${token}&dl=1&fn=${encodeURIComponent(filename)}`;
-      item.preset = true;
-      item.hasAudio = true;
+      const mergedItems = [
+        {
+          kind: 'video',
+          url: `/api/ytdlp/media?t=${token}`,
+          download: `/api/ytdlp/media?t=${token}&dl=1&fn=${encodeURIComponent(filename)}`,
+          preset: true,
+          directUrl: items[0].url,
+          width: items[0].width || 0,
+          height: items[0].height || 0,
+          duration:
+            pinterestDurationSeconds(audioItem.audioDuration) ||
+            pinterestDurationSeconds(audioItem.duration) ||
+            pinterestDurationSeconds(meta.audio_duration) ||
+            null,
+          thumbnail: items[0].thumbnail || items[0].url,
+          ext: 'mp4',
+          hasAudio: true,
+          fromImages: true,
+          qualities: [
+            {
+              quality: 'MP4',
+              url: `/api/ytdlp/media?t=${token}`,
+              download: `/api/ytdlp/media?t=${token}&dl=1&fn=${encodeURIComponent(filename)}`,
+            },
+          ],
+        },
+        ...items,
+      ];
+      return buildOmniMedia(info, mergedItems, meta, {
+        audio: {
+          url: mediaProxy(audioItem.url),
+          download: proxiedMedia(
+            audioItem.url,
+            mediaFilename(author.username, id, 'audio', audioItem.ext || 'm4a')
+          ),
+          title: '',
+        },
+      });
     }
   }
   const audibleItems = items.filter(
@@ -4936,6 +5626,124 @@ function mapOmniYtDlpInfo(json, info, options = {}) {
   });
 }
 
+// Instagram audio check for photo posts: probes the post once with yt-dlp
+// (--dump-json is metadata-only). Photo posts with music expose an audio
+// format (or an audio URL); plain photos return only image formats, and
+// the caller keeps them as photos. Returns { imageUrl, audioUrl, duration }
+// or null when no audio exists / the probe fails — never throws.
+// Results whose photo-post audio check already ran inside OmniDL. Tracked by
+// identity (not in the payload) so the Instagram resolver does not launch the
+// same yt-dlp probe a second time right after OmniDL already tried it.
+const instagramAudioChecked = new WeakSet();
+
+async function probeInstagramPhotoAudio(info, options = {}) {
+  if (!FFMPEG_AVAILABLE || !YT_DLP_ENABLED) return null;
+  if (!info || info.platform !== 'instagram') return null;
+  if (!providerAllowed('instagram', 'ytdlp')) return null;
+  if (info.mediaType === 'reel') return null;
+  if (options.signal && options.signal.aborted) return null;
+  const cookiesPath = options.cookiesPath || cookiesForPlatform('instagram');
+  let json;
+  try {
+    json = await runYtDlp(
+      info.normalizedUrl,
+      Math.min(options.timeoutMs || YT_DLP_TIMEOUT_MS, 30_000),
+      { cookiesPath, omni: true, platform: 'instagram', signal: options.signal }
+    );
+  } catch {
+    return null;
+  }
+  const entries =
+    json && json._type === 'playlist' && Array.isArray(json.entries)
+      ? json.entries.filter(Boolean)
+      : json
+        ? [json]
+        : [];
+  for (const entry of entries) {
+    const audioFormat = pickYtDlpAudioFormat(entry);
+    const audioUrl =
+      (audioFormat &&
+        normalizeMediaUrl(audioFormat.url || (audioFormat.urls || [])[0])) ||
+      normalizeMediaUrl(entry.audio_url) ||
+      normalizeMediaUrl(entry.audio) ||
+      null;
+    if (!audioUrl) continue;
+    const imageUrl = omniImageFromYtInfo(entry);
+    if (!imageUrl) continue;
+    return {
+      imageUrl,
+      audioUrl,
+      duration:
+        Number(entry.duration) ||
+        Number(audioFormat && audioFormat.duration) ||
+        null,
+      entry,
+    };
+  }
+  return null;
+}
+
+async function instagramPhotoWithAudio(info, probe, options = {}) {
+  if (!probe || !FFMPEG_AVAILABLE) return null;
+  const author = omniAuthor(probe.entry || {}, info);
+  const id = String(probe.entry.id || info.mediaId || '');
+  const filename = mediaFilename(author.username, id, '', 'mp4');
+  const token = storeYtDlpMedia({
+    kind: 'image-audio',
+    platform: 'instagram',
+    cookiesPath: options.cookiesPath || cookiesForPlatform('instagram'),
+    imageUrls: [probe.imageUrl],
+    directAudioUrl: probe.audioUrl,
+    inputUrl: info.normalizedUrl,
+    filename,
+    ext: 'mp4',
+  });
+  const tokenUrl = `/api/ytdlp/media?t=${token}`;
+  const tokenDownload = `${tokenUrl}&dl=1&fn=${encodeURIComponent(filename)}`;
+  return buildOmniMedia(
+    info,
+    [
+      {
+        kind: 'video',
+        url: tokenUrl,
+        download: tokenDownload,
+        preset: true,
+        fromImages: true,
+        directUrl: probe.imageUrl,
+        width: Number(probe.entry.width) || 0,
+        height: Number(probe.entry.height) || 0,
+        duration: probe.duration,
+        thumbnail: probe.imageUrl,
+        ext: 'mp4',
+        hasAudio: true,
+        qualities: [
+          { quality: 'MP4', url: tokenUrl, download: tokenDownload },
+        ],
+      },
+      {
+        kind: 'image',
+        url: probe.imageUrl,
+        directUrl: probe.imageUrl,
+        ext: extensionWithoutDot(extensionFromUrl(probe.imageUrl, '.jpg'), 'jpg'),
+        width: Number(probe.entry.width) || 0,
+        height: Number(probe.entry.height) || 0,
+        thumbnail: probe.imageUrl,
+      },
+    ],
+    probe.entry || {},
+    {
+      audio: {
+        url: mediaProxy(probe.audioUrl),
+        download: proxiedMedia(
+          probe.audioUrl,
+          mediaFilename(author.username, id, 'audio', 'm4a')
+        ),
+        title: '',
+      },
+    }
+  );
+}
+
 async function resolveViaOmniDl(info, options = {}) {
   if (!OMNIDL_ENABLED) return null;
   if (
@@ -4944,6 +5752,7 @@ async function resolveViaOmniDl(info, options = {}) {
   ) {
     return null;
   }
+  if (!providerAllowed(info.platform, 'omnidl')) return null;
   if (options.signal && options.signal.aborted) return null;
   const label = `${info.platform}-resolve`;
   const cookiesPath = cookiesForPlatform(info.platform);
@@ -4972,10 +5781,47 @@ async function resolveViaOmniDl(info, options = {}) {
         const rows = await runGalleryDl(
           info.normalizedUrl,
           Math.min(GALLERY_DL_TIMEOUT_MS, 12_000),
-          { cookiesPath, signal: options.signal }
+          {
+            cookiesPath,
+            signal: options.signal,
+            audio: info.platform === 'instagram' || info.platform === 'facebook',
+          }
         );
-        const data = mapOmniGalleryRows(rows, info);
+        const data = mapOmniGalleryRows(rows, info, {
+          ffmpegAvailable: FFMPEG_AVAILABLE,
+        });
         if (data && !isSilentVideoData(data)) {
+          // Instagram photo posts: always verify audio availability. A
+          // still image with a music track (the gallery audio row, or one
+          // found by the yt-dlp probe) is presented as a video with the
+          // image looped over the audio — never as a silent picture.
+          if (
+            info.platform === 'instagram' &&
+            data.type === 'photos' &&
+            !data.video
+          ) {
+            if (FFMPEG_AVAILABLE) {
+              const probe = await probeInstagramPhotoAudio(info, {
+                cookiesPath,
+                signal: options.signal,
+                timeoutMs: options.timeoutMs,
+              });
+              if (probe) {
+                const withAudio = await instagramPhotoWithAudio(info, probe, {
+                  cookiesPath,
+                });
+                if (withAudio) {
+                  console.log(
+                    `[${label}] provider=omnidl-gallery+audio-probe status=success type=video durationMs=${
+                      Date.now() - started
+                    }`
+                  );
+                  return withAudio;
+                }
+              }
+            }
+            instagramAudioChecked.add(data);
+          }
           console.log(
             `[${label}] provider=omnidl-gallery status=success type=${
               data.type
@@ -5013,6 +5859,64 @@ async function resolveViaOmniDl(info, options = {}) {
     );
     const data = mapOmniYtDlpInfo(json, info, { cookiesPath });
     if (data && !isSilentVideoData(data)) {
+      // Instagram photo post from yt-dlp: check the SAME payload for an
+      // audio format/URL before settling for a still image.
+      if (
+        info.platform === 'instagram' &&
+        data.type === 'photos' &&
+        !data.video
+      ) {
+        if (FFMPEG_AVAILABLE) {
+          const entries =
+            json && json._type === 'playlist' && Array.isArray(json.entries)
+              ? json.entries.filter(Boolean)
+              : json
+                ? [json]
+                : [];
+          for (const entry of entries) {
+            const audioFormat = pickYtDlpAudioFormat(entry);
+            const audioUrl =
+              (audioFormat &&
+                normalizeMediaUrl(
+                  audioFormat.url || (audioFormat.urls || [])[0]
+                )) ||
+              normalizeMediaUrl(entry.audio_url) ||
+              normalizeMediaUrl(entry.audio) ||
+              null;
+            const imageUrl =
+              omniImageFromYtInfo(entry) ||
+              (data.images &&
+                data.images[0] &&
+                new URL(
+                  data.images[0].url,
+                  'https://localhost'
+                ).searchParams.get('u'));
+            if (!audioUrl || !imageUrl) continue;
+            const withAudio = await instagramPhotoWithAudio(
+              info,
+              {
+                imageUrl,
+                audioUrl,
+                duration:
+                  Number(entry.duration) ||
+                  Number(audioFormat && audioFormat.duration) ||
+                  null,
+                entry,
+              },
+              { cookiesPath }
+            );
+            if (withAudio) {
+              console.log(
+                `[${label}] provider=omnidl-ytdlp+audio status=success type=video durationMs=${
+                  Date.now() - started
+                }`
+              );
+              return withAudio;
+            }
+          }
+        }
+        instagramAudioChecked.add(data);
+      }
       console.log(
         `[${label}] provider=omnidl-ytdlp status=success type=${
           data.type
@@ -5286,6 +6190,7 @@ async function resolveViaBtchApi(info, options = {}) {
   ) {
     return null;
   }
+  if (!providerAllowed(info.platform, 'btch')) return null;
   if (options.signal && options.signal.aborted) return null;
   const label = `${info.platform}-resolve`;
   const pathName =
@@ -5360,8 +6265,24 @@ async function resolveViaBtchApi(info, options = {}) {
 
 // Run resolvers concurrently; the first usable result wins and the others
 // are aborted through their AbortSignals. Resolves null when all fail.
-async function raceResolvers(label, racers) {
+async function raceResolvers(label, racers, platform) {
   if (!racers.length) return null;
+  // Sequential mode (admin toggle): run providers one at a time in order,
+  // never concurrently; the first usable result wins.
+  if (!parallelRacingEnabled(platform)) {
+    for (const racer of racers) {
+      try {
+        const data = await racer.run(new AbortController().signal);
+        if (data) {
+          console.log(`[${label}] sequential winner=${racer.name}`);
+          return data;
+        }
+      } catch {
+        /* try the next provider */
+      }
+    }
+    return null;
+  }
   if (racers.length === 1) {
     const only = await racers[0].run(new AbortController().signal);
     return only || null;
@@ -5404,21 +6325,62 @@ async function raceResolvers(label, racers) {
 // immediately (loser aborted); a photo result is held and only returned
 // once the other side has also finished (with a photo, or nothing).
 async function racePinterestResolvers(info) {
-  const racers = [
-    {
+  const racers = [];
+  if (OMNIDL_ENABLED && providerAllowed('pinterest', 'omnidl')) {
+    racers.push({
       name: 'omnidl',
       run: (signal) => resolveViaGalleryDl(info, { signal }),
-    },
-  ];
-  if (BTCH_API_ENABLED && BTCH_API_BASE_URL) {
+    });
+  }
+  if (
+    BTCH_API_ENABLED &&
+    BTCH_API_BASE_URL &&
+    providerAllowed('pinterest', 'btch')
+  ) {
     racers.push({
       name: 'btch-pinterest',
       run: (signal) => resolveViaBtchApi(info, { signal }),
     });
   }
+  if (
+    COBALT_ENABLED &&
+    COBALT_CONFIGURED &&
+    providerAllowed('pinterest', 'cobalt')
+  ) {
+    racers.push(cobaltExtraRacer(info));
+  }
+  if (!racers.length) return null;
   if (racers.length === 1) {
     const only = await racers[0].run(new AbortController().signal);
     return only || null;
+  }
+  // Sequential mode: providers run one after another (no concurrency), but
+  // video results still beat photo results as in the parallel race.
+  if (!parallelRacingEnabled('pinterest')) {
+    let heldPhotos = null;
+    for (const racer of racers) {
+      try {
+        const data = await racer.run(new AbortController().signal);
+        if (data && data.type === 'video') {
+          console.log(
+            `[pinterest-resolve] sequential winner=${racer.name} type=video`
+          );
+          return data;
+        }
+        if (data && data.type === 'photos' && !heldPhotos) {
+          heldPhotos = { data, name: racer.name };
+        }
+      } catch {
+        /* try the next provider */
+      }
+    }
+    if (heldPhotos) {
+      console.log(
+        `[pinterest-resolve] sequential winner=${heldPhotos.name} type=photos`
+      );
+      return heldPhotos.data;
+    }
+    return null;
   }
   const controllers = racers.map(() => new AbortController());
   return new Promise((resolve) => {
@@ -5468,8 +6430,1885 @@ async function racePinterestResolvers(info) {
   });
 }
 
+/* --- Cobalt multi-instance resolver + tikwm (raced with platform chains) --- */
+
+const cobaltCooldown = new Map();
+const cobaltMiss = new Map();
+
+function resetCobaltState() {
+  cobaltCooldown.clear();
+  cobaltMiss.clear();
+}
+
+function pruneCobaltState(now = Date.now()) {
+  for (const [key, until] of cobaltCooldown) {
+    if (!(until > now)) cobaltCooldown.delete(key);
+  }
+  for (const [key, until] of cobaltMiss) {
+    if (!(until > now)) cobaltMiss.delete(key);
+  }
+}
+
+function mediaRefererForUrl(value) {
+  let hostname = '';
+  try {
+    hostname = new URL(String(value || '')).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+  if (!hostname) return '';
+  if (hostname === 'tikwm.com' || hostname.endsWith('.tikwm.com')) {
+    return 'https://www.tikwm.com/';
+  }
+  if (
+    hostname === 'tiktok.com' ||
+    hostname.endsWith('.tiktok.com') ||
+    hostname.includes('tiktokcdn') ||
+    hostname.includes('tiktokv')
+  ) {
+    return 'https://www.tiktok.com/';
+  }
+  if (
+    hostname === 'vimeo.com' ||
+    hostname.endsWith('.vimeo.com') ||
+    hostname.endsWith('vimeocdn.com') ||
+    hostname === 'player.vimeo.com'
+  ) {
+    return 'https://vimeo.com/';
+  }
+  if (
+    hostname === 'dailymotion.com' ||
+    hostname.endsWith('.dailymotion.com') ||
+    hostname.endsWith('dmcdn.net')
+  ) {
+    return 'https://www.dailymotion.com/';
+  }
+  if (
+    hostname === 'vk.com' ||
+    hostname.endsWith('.vk.com') ||
+    hostname.endsWith('.vk.ru') ||
+    hostname.endsWith('.vkvideo.ru') ||
+    hostname.endsWith('okcdn.ru') ||
+    hostname.endsWith('userapi.com') ||
+    hostname.endsWith('vkuservideo.net') ||
+    hostname.endsWith('vk-cdn.net') ||
+    hostname.endsWith('vkuser.net') ||
+    hostname.endsWith('mycdn.me')
+  ) {
+    return 'https://vk.com/';
+  }
+  if (
+    hostname === 'threads.com' ||
+    hostname.endsWith('.threads.com') ||
+    hostname === 'threads.net' ||
+    hostname.endsWith('.threads.net')
+  ) {
+    return 'https://www.threads.com/';
+  }
+  if (hostname.includes('instagram') || hostname.endsWith('cdninstagram.com')) {
+    return 'https://www.instagram.com/';
+  }
+  if (
+    hostname.includes('facebook') ||
+    hostname.endsWith('fbcdn.net') ||
+    hostname.endsWith('fbsbx.com')
+  ) {
+    return 'https://www.facebook.com/';
+  }
+  if (
+    hostname.includes('pinterest') ||
+    hostname.endsWith('pinimg.com') ||
+    hostname === 'pin.it'
+  ) {
+    return 'https://www.pinterest.com/';
+  }
+  return '';
+}
+
+function platformMediaReferer(info, url) {
+  const hostReferer = mediaRefererForUrl(url);
+  if (hostReferer && hostReferer.includes('tikwm.com')) return hostReferer;
+  return (
+    PLATFORM_MEDIA_REFERERS[(info && info.platform) || ''] ||
+    hostReferer ||
+    ''
+  );
+}
+
+function cobaltAbortError() {
+  const error = new Error('Cobalt request aborted');
+  error.name = 'AbortError';
+  error.aborted = true;
+  error.transient = false;
+  return error;
+}
+
+function cobaltSleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) {
+      reject(cobaltAbortError());
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(cobaltAbortError());
+    };
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    if (typeof timer.unref === 'function') timer.unref();
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function isTransientCobaltError(error) {
+  if (!error) return false;
+  if (typeof error.transient === 'boolean') return error.transient;
+  const status = Number(error.status || 0);
+  if (status) return status === 429 || status >= 500;
+  return true;
+}
+
+function cobaltErrorCode(error) {
+  return error && typeof error.cobaltCode === 'string'
+    ? error.cobaltCode
+    : undefined;
+}
+
+function isCobaltLinkRefusal(code) {
+  if (!code) return false;
+  return (
+    code.startsWith('error.api.content.') ||
+    code.startsWith('error.api.link.') ||
+    code === 'error.api.fetch.empty'
+  );
+}
+
+function cobaltTimeoutMs(options = {}) {
+  const configured = Number(options.timeoutMs);
+  return Number.isFinite(configured) && configured > 0
+    ? Math.min(Math.max(Math.round(configured), 1000), 60000)
+    : COBALT_TIMEOUT_MS;
+}
+
+async function requestCobaltInstance(instance, url, options = {}) {
+  const mode = options.mode === 'audio' ? 'audio' : 'video';
+  const timeoutMs = cobaltTimeoutMs(options);
+  const headers = {
+    accept: 'application/json',
+    'content-type': 'application/json',
+    'user-agent': DESKTOP_UA,
+  };
+  // Self-hosted instances may require auth: forward the key when configured.
+  if (COBALT_API_KEY) headers.authorization = `Api-Key ${COBALT_API_KEY}`;
+  const body =
+    mode === 'audio'
+      ? {
+          url,
+          downloadMode: 'audio',
+          audioFormat: 'mp3',
+          filenameStyle: 'basic',
+        }
+      : {
+          url,
+          videoQuality: options.videoQuality === '480' ? '480' : 'max',
+          filenameStyle: 'basic',
+        };
+  const payload = JSON.stringify(body);
+  const retries = 2;
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    if (options.signal && options.signal.aborted) throw cobaltAbortError();
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const attemptSignal =
+      options.signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([options.signal, timeoutSignal])
+        : timeoutSignal;
+    let response;
+    try {
+      response = await fetch(instance, {
+        method: 'POST',
+        headers,
+        body: payload,
+        redirect: 'follow',
+        signal: attemptSignal,
+      });
+    } catch (error) {
+      if (options.signal && options.signal.aborted) throw cobaltAbortError();
+      const timedOut =
+        Boolean(error && error.name === 'TimeoutError') || timeoutSignal.aborted;
+      const wrapped = Object.assign(
+        new Error(
+          timedOut
+            ? `Cobalt request timed out after ${timeoutMs}ms`
+            : `Cobalt request failed: ${String(
+                (error && error.message) || error
+              ).slice(0, 160)}`
+        ),
+        {
+          code: timedOut ? 'COBALT_TIMEOUT' : 'COBALT_NETWORK',
+          transient: true,
+          // A stalled instance will not answer the retry sooner: move on.
+          retryable: !timedOut,
+        }
+      );
+      lastError = wrapped;
+      if (attempt < retries && wrapped.retryable) {
+        await cobaltSleep(
+          Math.round(400 * Math.pow(2.2, attempt) + 100 * attempt),
+          options.signal
+        );
+        continue;
+      }
+      throw wrapped;
+    }
+
+    const status = response.status;
+    let text = '';
+    try {
+      const length = Number(response.headers.get('content-length') || 0);
+      if (length > 2 * 1024 * 1024) {
+        await cancelResponseBody(response);
+        throw Object.assign(new Error('Cobalt response too large'), {
+          status,
+          transient: false,
+        });
+      }
+      text = await response.text();
+    } catch (error) {
+      if (options.signal && options.signal.aborted) throw cobaltAbortError();
+      if (error && error.status) throw error;
+      const timedOut = Boolean(error && error.name === 'TimeoutError');
+      const readError = Object.assign(
+        new Error(
+          `Cobalt response could not be read: ${String(
+            (error && error.message) || error
+          ).slice(0, 120)}`
+        ),
+        { status, transient: true, retryable: !timedOut }
+      );
+      lastError = readError;
+      if (attempt < retries && readError.retryable) {
+        await cobaltSleep(
+          Math.round(400 * Math.pow(2.2, attempt)),
+          options.signal
+        );
+        continue;
+      }
+      throw readError;
+    }
+
+    let data = null;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+    const code =
+      data &&
+      data.error &&
+      typeof data.error === 'object' &&
+      typeof data.error.code === 'string'
+        ? data.error.code
+        : '';
+    if (status >= 400 || (data && data.status === 'error')) {
+      const transient = status === 429 || status >= 500;
+      const detail =
+        code ||
+        (data && data.error
+          ? JSON.stringify(data.error).slice(0, 160)
+          : `HTTP ${status}`);
+      const cobaltError = Object.assign(new Error(`Cobalt error: ${detail}`), {
+        status,
+        cobaltCode: code || undefined,
+        transient,
+        retryable: transient,
+      });
+      lastError = cobaltError;
+      if (transient && attempt < retries) {
+        await cobaltSleep(
+          Math.round(400 * Math.pow(2.2, attempt)),
+          options.signal
+        );
+        continue;
+      }
+      throw cobaltError;
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      const invalid = Object.assign(
+        new Error('Cobalt returned an invalid response'),
+        { status, transient: false }
+      );
+      lastError = invalid;
+      throw invalid;
+    }
+    return data;
+  }
+  throw lastError || new Error('Cobalt request failed');
+}
+
+// Resolves a URL returned by cobalt (tunnel/redirect URLs are normally
+// absolute, but the API does not promise that) against the instance base and
+// validates it as a safe remote media URL.
+function cobaltResolveUrl(value, baseUrl) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return null;
+  try {
+    const parsed = baseUrl ? new URL(raw, baseUrl) : new URL(raw);
+    return isSafeRemoteMediaUrl(parsed.href);
+  } catch {
+    return null;
+  }
+}
+
+// What Cobalt actually put in the tunnel, from the filename it names. A
+// tunnel that could not extract the clip may carry the post's cover image.
+function parseCobaltResponse(data, options = {}) {
+  const mode = options.mode === 'audio' ? 'audio' : 'video';
+  const status = data && data.status;
+  const baseUrl = options.baseUrl || undefined;
+  const rawTitle =
+    data && typeof data.filename === 'string'
+      ? data.filename.replace(/\.[^.]+$/, '')
+      : '';
+  if (status === 'tunnel' || status === 'redirect') {
+    const streamUrl = cobaltResolveUrl(data.url, baseUrl);
+    if (!streamUrl) {
+      throw Object.assign(new Error('Cobalt returned an unusable media URL'), {
+        status: 200,
+        transient: false,
+      });
+    }
+    const isAudio = mode === 'audio';
+    const kind = cobaltMediaKind(data.filename);
+    const base = {
+      id: '',
+      title: rawTitle || (isAudio ? 'Social Media Audio' : 'Social Media Video'),
+      filename: typeof data.filename === 'string' ? data.filename : '',
+      url: options.url || '',
+      streamUrl,
+    };
+    // A tunnel carrying a picture: a real single-photo post still resolves,
+    // but it is returned as a photo rather than labelled as a video.
+    if (kind === 'image') {
+      return { ...base, kind: 'image', tunnel: undefined };
+    }
+    const tunnel = status === 'tunnel';
+    if (isAudio || kind === 'audio') {
+      return { ...base, kind: 'audio', tunnel };
+    }
+    return { ...base, kind: 'video', tunnel };
+  }
+  if (status === 'picker') {
+    const items = (Array.isArray(data.picker) ? data.picker : [])
+      .map((item) => {
+        const safeUrl = cobaltResolveUrl(item && item.url, baseUrl);
+        if (!safeUrl) return null;
+        return {
+          type: item.type === 'video' ? 'video' : 'image',
+          url: safeUrl,
+          thumb: cobaltResolveUrl(item.thumb, baseUrl) || '',
+        };
+      })
+      .filter(Boolean);
+    if (!items.length) return null;
+    const videos = items.filter((item) => item.type === 'video');
+    // TikTok slideshows include the soundtrack as a top-level `audio` URL
+    // (with `audioFilename`); keep it so the gallery also offers the sound.
+    const audioUrl = cobaltResolveUrl(data.audio, baseUrl) || '';
+    const audioFilename =
+      typeof data.audioFilename === 'string' ? data.audioFilename : '';
+    return {
+      id: '',
+      kind: 'picker',
+      title: rawTitle || 'Social Media Content',
+      filename: typeof data.filename === 'string' ? data.filename : '',
+      url: options.url || '',
+      items,
+      videos,
+      audioUrl,
+      audioFilename,
+      tunnel: undefined,
+    };
+  }
+  return null;
+}
+
+async function tryCobaltInstance(baseUrl, url, options = {}) {
+  const data = await requestCobaltInstance(baseUrl, url, options);
+  return parseCobaltResponse(data, {
+    mode: options.mode,
+    url,
+    baseUrl,
+  });
+}
+
+// Whether the first bytes of a stream are a still image (JPEG, PNG, GIF or
+// WebP). A tunnel declares application/octet-stream for everything it
+// carries, so the bytes are the only honest answer about what it is.
+function looksLikeImageBytes(bytes) {
+  if (!bytes || bytes.length < 4) return false;
+  const [a, b, c, d] = bytes;
+  if (a === 0xff && b === 0xd8 && c === 0xff) return true; // JPEG
+  if (a === 0x89 && b === 0x50 && c === 0x4e && d === 0x47) return true; // PNG
+  if (a === 0x47 && b === 0x49 && c === 0x46 && d === 0x38) return true; // GIF8
+  if (bytes.length >= 12) {
+    const riff = a === 0x52 && b === 0x49 && c === 0x46 && d === 0x46;
+    const webp =
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50;
+    if (riff && webp) return true;
+  }
+  return false;
+}
+
+// Whole-file size from a ranged probe. A `*` total or a Content-Length on a
+// 206 (which describes the slice) are both refused.
+function totalStreamBytes(response) {
+  const range = response.headers.get('content-range');
+  const total = range && range.match(/\/(\d+)\s*$/)?.[1];
+  if (total) return Number(total);
+  if (response.status === 200) {
+    const length = Number(response.headers.get('content-length'));
+    if (length > 0) return length;
+  }
+  const estimated = Number(response.headers.get('estimated-content-length'));
+  return estimated > 0 ? estimated : undefined;
+}
+
+// Confirms a candidate stream actually serves bytes before it is returned.
+// Only the first chunk is read and the connection is torn down afterwards, so
+// a tunnel that ignores Range is never buffered here. "unreachable" is a
+// maybe (another instance may tunnel), "wrong-type" is a no.
+async function probeStream(url, opts = {}) {
+  const safeUrl = isSafeRemoteMediaUrl(url);
+  if (!safeUrl) return { verdict: 'unreachable' };
+  if (opts.signal && opts.signal.aborted) return { verdict: 'unreachable' };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), opts.timeoutMs || 12000);
+  if (typeof timer.unref === 'function') timer.unref();
+  const onExternalAbort = () => abort.abort();
+  if (opts.signal) {
+    opts.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  try {
+    const referer = mediaRefererForUrl(safeUrl) || opts.pageReferer || '';
+    const headers = {
+      Range: 'bytes=0-1024',
+      'User-Agent': DESKTOP_UA,
+    };
+    if (referer) headers.Referer = referer;
+    const response = await fetch(safeUrl, {
+      headers,
+      redirect: 'follow',
+      signal: abort.signal,
+    });
+    const statusOk = response.status === 200 || response.status === 206;
+    const contentType = (
+      response.headers.get('content-type') || ''
+    ).toLowerCase();
+    const isPage = contentType.includes('text/html');
+    if (!statusOk || response.headers.get('content-length') === '0') {
+      await cancelResponseBody(response);
+      return { verdict: 'unreachable' };
+    }
+    if (
+      (opts.rejectHtml && isPage) ||
+      (opts.expect === 'video' &&
+        (isPage || contentType.startsWith('image/')))
+    ) {
+      await cancelResponseBody(response);
+      return { verdict: 'wrong-type' };
+    }
+    const sizeBytes = totalStreamBytes(response);
+    if (!response.body) return { verdict: 'unreachable' };
+    const reader = response.body.getReader();
+    try {
+      const { value, done } = await reader.read();
+      if (done || !value || value.byteLength === 0) {
+        return { verdict: 'unreachable' };
+      }
+      if (opts.expect === 'video' && looksLikeImageBytes(value)) {
+        return { verdict: 'wrong-type' };
+      }
+      return { verdict: 'ok', sizeBytes };
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  } catch {
+    return { verdict: 'unreachable' };
+  } finally {
+    clearTimeout(timer);
+    if (opts.signal) opts.signal.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+async function defaultCobaltAccept(result, signal) {
+  if (!result) return true;
+  const stream =
+    result.kind === 'video' || result.kind === 'audio' || result.kind === 'image'
+      ? result.streamUrl
+      : '';
+  if (!stream) return true;
+  // Every cobalt result is streamed through this server via a remote token,
+  // so both tunnels and raw CDN redirects must actually be fetchable from
+  // here (a redirect that answers 403 to this host is as broken as an empty
+  // tunnel). Only picker answers are left unprobed.
+  const probe = await probeStream(stream, {
+    expect: result.kind === 'video' ? 'video' : undefined,
+    rejectHtml: result.kind === 'image' ? true : undefined,
+    signal,
+  });
+  if (probe.verdict !== 'ok') return false;
+  if (!result.sizeBytes && probe.sizeBytes) result.sizeBytes = probe.sizeBytes;
+  return true;
+}
+
+// Ask every eligible cobalt instance at the same time: the first usable answer
+// wins and a slow or stalled instance can never delay a healthy one. A tunnel
+// (or picker/image answer) is returned immediately; a validated raw-CDN
+// redirect is held as a fallback while other instances are still trying for a
+// tunnel. Transient failures bench an instance for 5 minutes (unless every
+// instance is cooling, in which case all are tried again); a refusal about
+// the link itself from every instance is remembered for 2 minutes.
+async function tryCobaltInstances(url, options = {}) {
+  if (!COBALT_ENABLED || !COBALT_CONFIGURED) return null;
+  if (options.signal && options.signal.aborted) return null;
+  const mode = options.mode === 'audio' ? 'audio' : 'video';
+  const missKey = `${mode}|${url}`;
+  if ((cobaltMiss.get(missKey) || 0) > Date.now()) return null;
+  const all = COBALT_API_URLS.map(cobaltInstanceKey).filter(Boolean);
+  if (!all.length) return null;
+  // Public instances refuse hosts outside cobalt's service list; self-hosted
+  // endpoints are tried for every URL.
+  const eligible = publicCobaltServes(url)
+    ? all
+    : all.filter((instance) => !COBALT_PUBLIC_INSTANCE_KEYS.has(instance));
+  if (!eligible.length) return null;
+  const now = Date.now();
+  const ready = eligible.filter(
+    (instance) => (cobaltCooldown.get(instance) || 0) <= now
+  );
+  const instances = ready.length ? ready : eligible;
+  // Instagram extraction on public instances can take much longer than other
+  // services, so keep a 15 s floor for Instagram unless the caller passed its
+  // own timeout. (The stored admin timeout may still be an older 8 s value.)
+  const timeoutMs =
+    Number(options.timeoutMs) > 0
+      ? cobaltTimeoutMs(options)
+      : Math.max(COBALT_TIMEOUT_MS, isInstagramUrl(url) ? 15000 : 0);
+
+  // Sequential mode (admin toggle): query instances one at a time in order,
+  // never concurrently; a validated redirect is still held while the next
+  // instance is asked for a tunnel.
+  if (!parallelRacingEnabled(options.platform)) {
+    const sequentialAccept =
+      options.accept === null
+        ? null
+        : typeof options.accept === 'function'
+          ? options.accept
+          : (result) => defaultCobaltAccept(result, options.signal);
+    let redirectFallback = null;
+    let refusals = 0;
+    const errors = [];
+    for (const instance of instances) {
+      if (options.signal && options.signal.aborted) {
+        return redirectFallback || null;
+      }
+      try {
+        const result = await tryCobaltInstance(instance, url, {
+          mode,
+          signal: options.signal,
+          videoQuality: options.videoQuality,
+          timeoutMs,
+        });
+        if (!result) continue;
+        if (result.tunnel === false) {
+          if (redirectFallback) continue;
+          if (sequentialAccept && !(await sequentialAccept(result, instance))) {
+            errors.push(`${instance}: media did not pass validation`);
+            continue;
+          }
+          redirectFallback = { ...result, instance };
+          continue;
+        }
+        if (sequentialAccept && !(await sequentialAccept(result, instance))) {
+          errors.push(`${instance}: media did not pass validation`);
+          continue;
+        }
+        result.instance = instance;
+        return result;
+      } catch (error) {
+        if (
+          (options.signal && options.signal.aborted) ||
+          (error && (error.aborted || error.name === 'AbortError'))
+        ) {
+          return redirectFallback || null;
+        }
+        if (isTransientCobaltError(error)) {
+          cobaltCooldown.set(
+            cobaltInstanceKey(instance),
+            Date.now() + COBALT_COOLDOWN_MS
+          );
+          pruneCobaltState();
+        }
+        if (isCobaltLinkRefusal(cobaltErrorCode(error))) refusals += 1;
+        errors.push(
+          `${instance}: ${String((error && error.message) || error).slice(
+            0,
+            160
+          )}`
+        );
+      }
+    }
+    if (redirectFallback) return redirectFallback;
+    if (refusals > 0 && refusals === instances.length) {
+      cobaltMiss.set(missKey, Date.now() + COBALT_MISS_MS);
+      pruneCobaltState();
+    }
+    if (errors.length) {
+      console.warn(
+        '[cobalt] instances failed:',
+        errors.join(' | ').slice(0, 400)
+      );
+    }
+    return null;
+  }
+
+  const raceAbort = new AbortController();
+  const raceSignal =
+    options.signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([options.signal, raceAbort.signal])
+      : raceAbort.signal;
+  const accept =
+    options.accept === null
+      ? null
+      : typeof options.accept === 'function'
+        ? options.accept
+        : (result) => defaultCobaltAccept(result, raceSignal);
+
+  return new Promise((resolve) => {
+    let done = false;
+    let pending = instances.length;
+    let redirectFallback = null;
+    let refusals = 0;
+    const errors = [];
+
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      raceAbort.abort();
+      if (!value) {
+        if (refusals > 0 && refusals === instances.length) {
+          cobaltMiss.set(missKey, Date.now() + COBALT_MISS_MS);
+          pruneCobaltState();
+        }
+        if (errors.length) {
+          console.warn(
+            '[cobalt] instances failed:',
+            errors.join(' | ').slice(0, 400)
+          );
+        }
+      }
+      resolve(value || null);
+    };
+
+    instances.forEach((instance) => {
+      (async () => {
+        let result = null;
+        let refusal = false;
+        try {
+          result = await tryCobaltInstance(instance, url, {
+            mode,
+            signal: raceSignal,
+            videoQuality: options.videoQuality,
+            timeoutMs,
+          });
+          if (result && accept) {
+            const valid = await accept(result, instance);
+            if (!valid) {
+              if (done || raceAbort.signal.aborted) return;
+              errors.push(`${instance}: media did not pass validation`);
+              result = null;
+            }
+          }
+        } catch (error) {
+          if (done) return;
+          if (
+            (options.signal && options.signal.aborted) ||
+            raceAbort.signal.aborted ||
+            (error && (error.aborted || error.name === 'AbortError'))
+          ) {
+            finish(null);
+            return;
+          }
+          if (isTransientCobaltError(error)) {
+            cobaltCooldown.set(
+              cobaltInstanceKey(instance),
+              Date.now() + COBALT_COOLDOWN_MS
+            );
+            pruneCobaltState();
+          }
+          if (isCobaltLinkRefusal(cobaltErrorCode(error))) refusal = true;
+          errors.push(
+            `${instance}: ${String((error && error.message) || error).slice(
+              0,
+              160
+            )}`
+          );
+        }
+        if (done) return;
+        if (refusal) refusals += 1;
+        if (result) {
+          if (result.tunnel === false) {
+            // Raw-CDN redirect: keep as fallback and let the other instances
+            // keep trying for a tunnel.
+            if (!redirectFallback) {
+              redirectFallback = { ...result, instance };
+            }
+          } else {
+            result.instance = instance;
+            finish(result);
+            return;
+          }
+        }
+        pending -= 1;
+        if (pending === 0) finish(redirectFallback);
+      })();
+    });
+  });
+}
+
+/* --- Remote token streaming (cobalt / tikwm / oEmbed media) ------------- */
+
+const REMOTE_MEDIA_TYPES = {
+  ...YT_DLP_MEDIA_TYPES,
+  mkv: 'video/x-matroska',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+  heic: 'image/heic',
+};
+
+function isSafeRemoteMediaUrl(value) {
+  let url;
+  try {
+    url = new URL(String(value || '').trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  if (isPrivateOrLocalHost(url.hostname)) return null;
+  return url.href;
+}
+
+function remoteExtFromUrl(value, fallback = 'bin') {
+  try {
+    const ext = path
+      .extname(new URL(String(value || '')).pathname)
+      .toLowerCase()
+      .replace(/^\./, '');
+    if (/^[a-z0-9]{2,5}$/.test(ext)) return ext;
+  } catch {
+    /* ignore */
+  }
+  return fallback;
+}
+
+// Stores a server-held media token for a URL returned by a trusted provider
+// (cobalt, tikwm). The browser only ever sees the opaque token, so cobalt
+// instance hosts and tikwm-hosted paths never need to be in the /api/media
+// host allowlist and can receive the right Referer/User-Agent on download.
+function remoteTokenEntry(remoteUrl, options = {}) {
+  const safeUrl = isSafeRemoteMediaUrl(remoteUrl);
+  if (!safeUrl) return null;
+  const explicitExt = String(options.ext || '')
+    .toLowerCase()
+    .replace(/^\./, '');
+  const ext = /^[a-z0-9]{2,5}$/.test(explicitExt)
+    ? explicitExt
+    : remoteExtFromUrl(safeUrl, 'mp4');
+  const rawName = String(options.filename || '');
+  const nameExt = path.extname(rawName);
+  const rawBase = nameExt ? rawName.slice(0, -nameExt.length) : rawName;
+  const base = sanitizeFilename(rawBase || options.baseName || 'media');
+  const filename = `${base}.${ext}`;
+  const token = storeYtDlpMedia({
+    kind: 'remote',
+    platform: options.platform || '',
+    remoteUrl: safeUrl,
+    ext,
+    filename,
+    audioOnly: Boolean(options.audioOnly),
+    referer:
+      options.referer !== undefined
+        ? options.referer
+        : PLATFORM_MEDIA_REFERERS[options.platform || ''] ||
+          mediaRefererForUrl(safeUrl),
+    inputUrl: '',
+  });
+  const url = `/api/ytdlp/media?t=${token}`;
+  return {
+    token,
+    ext,
+    filename,
+    url,
+    download: `${url}&dl=1&fn=${encodeURIComponent(filename)}`,
+  };
+}
+
+function buildRemoteCover(remoteUrl, options = {}) {
+  const safeUrl = isSafeRemoteMediaUrl(remoteUrl);
+  if (!safeUrl) return null;
+  const ext = remoteExtFromUrl(safeUrl, 'jpg');
+  const entry = remoteTokenEntry(safeUrl, {
+    platform: options.platform || '',
+    ext,
+    baseName: `${options.baseName || 'cover'}-cover`,
+    referer:
+      options.referer !== undefined
+        ? options.referer
+        : mediaRefererForUrl(safeUrl),
+  });
+  return entry ? entry.url : null;
+}
+
+function buildRemoteAudio(audioUrl, options = {}) {
+  const ffmpegAvailable =
+    typeof options.ffmpegAvailable === 'boolean'
+      ? options.ffmpegAvailable
+      : FFMPEG_AVAILABLE;
+  const safeUrl = isSafeRemoteMediaUrl(audioUrl);
+  if (!safeUrl) return null;
+  const explicitExt = String(options.ext || '')
+    .toLowerCase()
+    .replace(/^\./, '');
+  const urlExt = remoteExtFromUrl(safeUrl, '');
+  const candidate = explicitExt || urlExt;
+  const ext = ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac'].includes(
+    candidate
+  )
+    ? candidate
+    : 'm4a';
+  const baseName = sanitizeFilename(options.baseName || 'media');
+  const token = remoteTokenEntry(safeUrl, {
+    platform: options.platform || '',
+    ext,
+    audioOnly: true,
+    baseName: `${baseName}-audio`,
+    referer:
+      options.referer !== undefined
+        ? options.referer
+        : PLATFORM_MEDIA_REFERERS[options.platform || ''] ||
+          mediaRefererForUrl(safeUrl),
+  });
+  if (!token) return null;
+  const audio = {
+    url: token.url,
+    download: token.download,
+    title: options.title || '',
+  };
+  if (ext === 'mp3') {
+    // Already a real MP3 file: no transcoding needed.
+    audio.mp3Url = token.url;
+    audio.mp3 = token.download;
+  } else if (ffmpegAvailable) {
+    const mp3Url = `${token.url}&fmt=mp3`;
+    audio.mp3Url = mp3Url;
+    audio.mp3 = `${mp3Url}&dl=1&fn=${encodeURIComponent(
+      `${baseName}.mp3`
+    )}`;
+  }
+  return audio;
+}
+
+// MP3 extracted on demand from a muxed video/carousel tunnel with ffmpeg.
+function buildExtractedAudioFromRemote(remoteUrl, options = {}) {
+  const ffmpegAvailable =
+    typeof options.ffmpegAvailable === 'boolean'
+      ? options.ffmpegAvailable
+      : FFMPEG_AVAILABLE;
+  if (!ffmpegAvailable) return null;
+  const safeUrl = isSafeRemoteMediaUrl(remoteUrl);
+  if (!safeUrl) return null;
+  const ext = options.ext || remoteExtFromUrl(safeUrl, 'mp4');
+  const baseName = sanitizeFilename(options.baseName || 'media');
+  const token = remoteTokenEntry(safeUrl, {
+    platform: options.platform || '',
+    ext,
+    audioOnly: true,
+    baseName: `${baseName}-audio`,
+    referer:
+      options.referer !== undefined
+        ? options.referer
+        : PLATFORM_MEDIA_REFERERS[options.platform || ''] ||
+          mediaRefererForUrl(safeUrl),
+  });
+  if (!token) return null;
+  const mp3Base = sanitizeFilename(options.mp3BaseName || baseName);
+  const mp3Url = `${token.url}&fmt=mp3`;
+  const mp3Download = `${mp3Url}&dl=1&fn=${encodeURIComponent(
+    `${mp3Base}.mp3`
+  )}`;
+  return {
+    url: mp3Url,
+    download: mp3Download,
+    mp3: mp3Download,
+    mp3Url,
+    title: options.title || '',
+    converted: true,
+  };
+}
+
+function cobaltSourceExt(result, fallback = 'mp4') {
+  const fromName =
+    result && typeof result.filename === 'string'
+      ? (result.filename.match(/\.([A-Za-z0-9]+)$/) || [])[1]
+      : '';
+  const ext = String(fromName || '').toLowerCase();
+  if (ext && /^[a-z0-9]{2,5}$/.test(ext)) return ext;
+  return remoteExtFromUrl(result && result.streamUrl, fallback);
+}
+
+// Maps a cobalt result (video tunnel/redirect, image, picker, or audio) to
+// the site's unified media shape, routing every media URL through a
+// server-held token.
+function mapCobaltResult(info, result, options = {}) {
+  if (!info || !result) return null;
+  const platform = info.platform;
+  const ffmpegAvailable =
+    typeof options.ffmpegAvailable === 'boolean'
+      ? options.ffmpegAvailable
+      : FFMPEG_AVAILABLE;
+  const engine = options.engine || 'cobalt';
+  const metaIn =
+    options.meta && typeof options.meta === 'object' ? options.meta : {};
+  const id = String(
+    metaIn.id || options.id || (result && result.id) || info.mediaId || platform
+  ).trim();
+  const author = normalizeSocialAuthor(
+    {
+      username: metaIn.username || options.username || undefined,
+      nickname: metaIn.nickname || metaIn.full_name || options.nickname || undefined,
+      avatar: metaIn.avatar || options.avatar || undefined,
+      verified: false,
+    },
+    info
+  );
+  const baseName = sanitizeFilename(
+    options.baseName ||
+      metaIn.baseName ||
+      `${author.username || platform}-${id || 'video'}`
+  );
+  const meta = {
+    id,
+    title: metaIn.title || options.title || (result && result.title) || '',
+    description: metaIn.description || options.description || '',
+    username: author.username,
+    full_name: author.nickname,
+    avatar: metaIn.avatar || '',
+    timestamp:
+      metaIn.timestamp ||
+      metaIn.create_time ||
+      options.timestamp ||
+      null,
+    duration: metaIn.duration || options.duration || null,
+    view_count:
+      metaIn.view_count !== undefined
+        ? metaIn.view_count
+        : metaIn.play_count !== undefined
+          ? metaIn.play_count
+          : options.stats && options.stats.plays,
+    like_count:
+      metaIn.like_count !== undefined
+        ? metaIn.like_count
+        : metaIn.digg_count !== undefined
+          ? metaIn.digg_count
+          : options.stats && options.stats.likes,
+    comment_count:
+      metaIn.comment_count !== undefined
+        ? metaIn.comment_count
+        : options.stats && options.stats.comments,
+    share_count:
+      metaIn.share_count !== undefined
+        ? metaIn.share_count
+        : options.stats && options.stats.shares,
+  };
+  const coverUrl = options.coverUrl || metaIn.cover || '';
+  const cover = coverUrl
+    ? buildRemoteCover(coverUrl, {
+        platform,
+        baseName,
+        referer: platformMediaReferer(info, coverUrl),
+      })
+    : null;
+  const finish = (built) => {
+    if (!built) return null;
+    built.engine = engine;
+    if (cover) built.cover = cover;
+    if (options.permalink) built.permalink = options.permalink;
+    return built;
+  };
+
+  if (result.kind === 'video') {
+    const ext = cobaltSourceExt(result, 'mp4');
+    const filename = `${baseName}.${ext}`;
+    const referer = platformMediaReferer(info, result.streamUrl);
+    const video = remoteTokenEntry(result.streamUrl, {
+      platform,
+      ext,
+      filename,
+      baseName,
+      referer,
+    });
+    if (!video) return null;
+    let audio = null;
+    if (options.audioUrl) {
+      audio = buildRemoteAudio(options.audioUrl, {
+        platform,
+        baseName,
+        title: options.audioTitle || '',
+        ffmpegAvailable,
+        referer: platformMediaReferer(info, options.audioUrl),
+      });
+    }
+    if (!audio) {
+      audio = buildExtractedAudioFromRemote(result.streamUrl, {
+        platform,
+        baseName,
+        ext,
+        title: options.audioTitle || '',
+        ffmpegAvailable,
+        referer,
+        mp3BaseName: baseName,
+      });
+    }
+    const built = buildOmniMedia(
+      info,
+      [
+        {
+          kind: 'video',
+          url: video.url,
+          download: video.download,
+          preset: true,
+          ext,
+          width: 0,
+          height: 0,
+          duration: Number(meta.duration) || null,
+          hasAudio: true,
+        },
+      ],
+      meta,
+      { audio }
+    );
+    if (built && result.sizeBytes) {
+      built.video.sizeBytes = result.sizeBytes;
+    }
+    return finish(built);
+  }
+
+  if (result.kind === 'image') {
+    const ext = cobaltSourceExt(result, 'jpg');
+    const filename = `${baseName}.${ext}`;
+    const image = remoteTokenEntry(result.streamUrl, {
+      platform,
+      ext,
+      filename,
+      baseName,
+      referer: platformMediaReferer(info, result.streamUrl),
+    });
+    if (!image) return null;
+    const built = buildOmniMedia(
+      info,
+      [
+        {
+          kind: 'image',
+          url: image.url,
+          download: image.download,
+          preset: true,
+          ext,
+        },
+      ],
+      meta,
+      {}
+    );
+    if (built) built.cover = image.url;
+    return finish(built);
+  }
+
+  if (result.kind === 'picker') {
+    const items = Array.isArray(result.items) ? result.items : [];
+    if (!items.length) return null;
+    const builtItems = [];
+    let primaryCover = null;
+    items.forEach((item, index) => {
+      const safe = isSafeRemoteMediaUrl(item && item.url);
+      if (!safe) return;
+      const isVideo = item.type === 'video';
+      const ext = remoteExtFromUrl(safe, isVideo ? 'mp4' : 'jpg');
+      const suffix = items.length > 1 ? `-${index + 1}` : '';
+      const entry = remoteTokenEntry(safe, {
+        platform,
+        ext,
+        baseName: `${baseName}${suffix}`,
+        referer: platformMediaReferer(info, safe),
+      });
+      if (!entry) return;
+      let poster = null;
+      if (item.thumb) {
+        const thumbEntry = remoteTokenEntry(item.thumb, {
+          platform,
+          ext: remoteExtFromUrl(item.thumb, 'jpg'),
+          baseName: `${baseName}-thumb-${index + 1}`,
+          referer: platformMediaReferer(info, item.thumb),
+        });
+        if (thumbEntry) poster = thumbEntry.url;
+      }
+      // First video is the primary stream; every item stays in the gallery.
+      if (!primaryCover) primaryCover = poster || (!isVideo ? entry.url : null);
+      builtItems.push({
+        kind: isVideo ? 'video' : 'image',
+        url: entry.url,
+        download: entry.download,
+        preset: true,
+        ext,
+        poster,
+      });
+    });
+    if (!builtItems.length) return null;
+    const pickerAudioUrl = result.audioUrl || options.audioUrl || '';
+    let pickerAudio = null;
+    if (pickerAudioUrl) {
+      const audioExt = result.audioFilename
+        ? path.extname(result.audioFilename).replace(/^\./, '').toLowerCase()
+        : '';
+      pickerAudio = buildRemoteAudio(pickerAudioUrl, {
+        platform,
+        baseName,
+        ext: audioExt || undefined,
+        title: options.audioTitle || '',
+        ffmpegAvailable,
+        referer: platformMediaReferer(info, pickerAudioUrl),
+      });
+    }
+    const built = buildOmniMedia(info, builtItems, meta, { audio: pickerAudio });
+    if (!built) return null;
+    builtItems.forEach((item, index) => {
+      if (built.images[index]) built.images[index].poster = item.poster || null;
+    });
+    built.cover = cover || primaryCover || (built.images[0] && built.images[0].url) || null;
+    return finish(built);
+  }
+
+  if (result.kind === 'audio') {
+    const ext = cobaltSourceExt(result, 'mp3');
+    const audio = buildRemoteAudio(result.streamUrl, {
+      platform,
+      baseName,
+      ext,
+      title: meta.title || '',
+      ffmpegAvailable,
+      referer: platformMediaReferer(info, result.streamUrl),
+    });
+    if (!audio) return null;
+    return finish({
+      ok: true,
+      source: platform,
+      engine,
+      id,
+      type: 'video',
+      title: meta.title || '',
+      description: meta.description || '',
+      createdAt: null,
+      duration: Number(meta.duration) || null,
+      author,
+      stats: { plays: 0, likes: 0, comments: 0, shares: 0 },
+      cover: cover || null,
+      video: null,
+      audio,
+      images: [],
+      permalink: info.normalizedUrl,
+    });
+  }
+
+  return null;
+}
+
+/* --- tikwm (TikTok API) -------------------------------------------------- */
+
+function tikwmAbsoluteUrl(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return '';
+  if (raw.startsWith('/')) return 'https://www.tikwm.com' + raw;
+  return raw;
+}
+
+// Prefer a cover the browser can load on its own: tikwm-hosted covers are
+// hotlink-gated, the signed tiktokcdn originals are not.
+function pickTikwmCover(data) {
+  const source = data && typeof data === 'object' ? data : {};
+  const candidates = [source.origin_cover, source.cover, source.ai_dynamic_cover];
+  for (const candidate of candidates) {
+    const absolute = tikwmAbsoluteUrl(candidate);
+    if (absolute && !absolute.includes('tikwm.com')) return absolute;
+  }
+  return tikwmAbsoluteUrl(source.cover) || '';
+}
+
+function codecProbeReferer(url) {
+  const text = String(url || '');
+  if (text.includes('tikwm.com')) return 'https://www.tikwm.com/';
+  if (text.includes('tiktok')) return 'https://www.tiktok.com/';
+  return '';
+}
+
+function tiktokVideoIdFromUrl(value) {
+  const text = String(value || '');
+  const match =
+    text.match(/\/(?:video|photo)\/(\d{6,})/i) ||
+    text.match(/[?&](?:item_id|video_id)=(\d{6,})/);
+  return match ? match[1] : '';
+}
+
+// tikwm's hdplay occasionally uses a proprietary codec (bvc2) that browsers
+// cannot render; scan the first 64 KB for a browser-friendly codec signature
+// and fall back to `play` when absent. Any failure to probe optimistically
+// assumes the codec is fine.
+async function checkVideoCodecCompatible(url, options = {}) {
+  if (options.signal && options.signal.aborted) return true;
+  const timeout = AbortSignal.timeout(TIKWM_CODEC_PROBE_TIMEOUT_MS);
+  const signal =
+    options.signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([options.signal, timeout])
+      : timeout;
+  let response;
+  try {
+    const referer = codecProbeReferer(url);
+    response = await fetch(url, {
+      headers: {
+        Range: 'bytes=0-65535',
+        'User-Agent': DESKTOP_UA,
+        ...(referer ? { Referer: referer } : {}),
+      },
+      redirect: 'follow',
+      signal,
+    });
+  } catch {
+    return true;
+  }
+  try {
+    if (!response.ok) {
+      await cancelResponseBody(response);
+      return true;
+    }
+    if (!response.body) return true;
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (total < 65536) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength) {
+          chunks.push(Buffer.from(value));
+          total += value.byteLength;
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    const bytes = Buffer.concat(chunks).subarray(0, 65536);
+    return TIKWM_COMPATIBLE_CODECS.some((codec) =>
+      bytes.includes(Buffer.from(codec, 'ascii'))
+    );
+  } catch {
+    return true;
+  }
+}
+
+async function mapTikwmPayload(data, info, options = {}) {
+  if (!data || typeof data !== 'object' || !info) return null;
+  const ffmpegAvailable =
+    typeof options.ffmpegAvailable === 'boolean'
+      ? options.ffmpegAvailable
+      : FFMPEG_AVAILABLE;
+  const videoId = String(info.mediaId || data.id || 'unknown');
+  const authorData =
+    data.author && typeof data.author === 'object' ? data.author : {};
+  const username = String(authorData.unique_id || authorData.username || '')
+    .replace(/^@/, '')
+    .trim();
+  const nickname = String(authorData.nickname || username || '').trim();
+  const title = cleanVideoText(data.title) || 'TikTok Video';
+  const baseName = sanitizeFilename(`tiktok_${username || 'video'}_${videoId}`);
+  const meta = {
+    id: videoId,
+    title,
+    description: '',
+    username: username || 'tiktok',
+    full_name: nickname || username || 'TikTok creator',
+    avatar: authorData.avatar || '',
+    timestamp: data.create_time || null,
+    duration: Number(data.duration) || null,
+    play_count: data.play_count,
+    like_count: data.digg_count,
+    comment_count: data.comment_count,
+    share_count: data.share_count,
+  };
+  const coverSource = pickTikwmCover(data);
+  const cover = coverSource
+    ? buildRemoteCover(coverSource, {
+        platform: 'tiktok',
+        baseName,
+        referer: mediaRefererForUrl(coverSource) || 'https://www.tiktok.com/',
+      })
+    : null;
+  const musicUrl = tikwmAbsoluteUrl(
+    (data.music_info && data.music_info.play) || data.music || ''
+  );
+  const musicTitle =
+    (data.music_info && typeof data.music_info.title === 'string' && data.music_info.title) ||
+    '';
+  const music = buildRemoteAudio(musicUrl, {
+    platform: 'tiktok',
+    baseName,
+    title: musicTitle,
+    ffmpegAvailable,
+    referer: mediaRefererForUrl(musicUrl) || 'https://www.tiktok.com/',
+  });
+  const images = Array.isArray(data.images)
+    ? data.images
+        .map((image) =>
+          tikwmAbsoluteUrl(typeof image === 'string' ? image : image && image.url)
+        )
+        .filter(Boolean)
+    : [];
+
+  if (images.length) {
+    // Photo carousel: skip tikwm's `play` URL, which is an audio-only MP4
+    // with no image frames. The soundtrack is offered as the audio download.
+    const builtItems = [];
+    images.forEach((imageUrl, index) => {
+      const safe = isSafeRemoteMediaUrl(imageUrl);
+      if (!safe) return;
+      const ext = remoteExtFromUrl(safe, 'jpg');
+      const entry = remoteTokenEntry(safe, {
+        platform: 'tiktok',
+        ext,
+        baseName: `${baseName}-${index + 1}`,
+        referer: mediaRefererForUrl(safe) || 'https://www.tiktok.com/',
+      });
+      if (!entry) return;
+      builtItems.push({
+        kind: 'image',
+        url: entry.url,
+        download: entry.download,
+        preset: true,
+        ext,
+        poster: cover,
+      });
+    });
+    if (!builtItems.length) return null;
+    const built = buildOmniMedia(info, builtItems, meta, { audio: music });
+    if (!built) return null;
+    built.engine = 'tikwm';
+    built.cover = cover || (built.images[0] && built.images[0].url) || null;
+    built.images.forEach((image) => {
+      image.poster = cover || null;
+    });
+    return built;
+  }
+
+  const hdplayUrl = tikwmAbsoluteUrl(data.hdplay || '');
+  const playUrl = tikwmAbsoluteUrl(data.play || '');
+  const wmplayUrl = tikwmAbsoluteUrl(data.wmplay || '');
+  let downloadUrl = '';
+  if (hdplayUrl) {
+    const hdCompatible = await checkVideoCodecCompatible(hdplayUrl, {
+      signal: options.signal,
+    });
+    downloadUrl = hdCompatible ? hdplayUrl : playUrl || wmplayUrl || hdplayUrl;
+  } else {
+    downloadUrl = playUrl || wmplayUrl;
+  }
+  const safeDownload = isSafeRemoteMediaUrl(downloadUrl);
+  if (!safeDownload) return null;
+  const urlExt = remoteExtFromUrl(safeDownload, '');
+  const videoExt = COBALT_VIDEO_EXTENSIONS.includes(urlExt) ? urlExt : 'mp4';
+  const video = remoteTokenEntry(safeDownload, {
+    platform: 'tiktok',
+    ext: videoExt,
+    baseName,
+    referer: mediaRefererForUrl(safeDownload) || 'https://www.tiktok.com/',
+  });
+  if (!video) return null;
+  let audio = music;
+  if (!audio) {
+    audio = buildExtractedAudioFromRemote(safeDownload, {
+      platform: 'tiktok',
+      baseName,
+      ext: videoExt,
+      title: musicTitle,
+      ffmpegAvailable,
+      referer: mediaRefererForUrl(safeDownload) || 'https://www.tiktok.com/',
+      mp3BaseName: baseName,
+    });
+  }
+  const built = buildOmniMedia(
+    info,
+    [
+      {
+        kind: 'video',
+        url: video.url,
+        download: video.download,
+        preset: true,
+        ext: videoExt,
+        duration: Number(data.duration) || null,
+        hasAudio: true,
+      },
+    ],
+    meta,
+    { audio }
+  );
+  if (!built) return null;
+  built.engine = 'tikwm';
+  built.cover = cover;
+  return built;
+}
+
+async function resolveViaTikwm(info, options = {}) {
+  if (!TIKWM_ENABLED || !TIKWM_CONFIGURED || !info) return null;
+  if (!providerAllowed(info.platform, 'tikwm')) return null;
+  const started = Date.now();
+  const label = `${info.platform}-resolve`;
+  const timeout = AbortSignal.timeout(TIKWM_TIMEOUT_MS);
+  const signal =
+    options.signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([options.signal, timeout])
+      : timeout;
+  let apiOrigin = 'https://www.tikwm.com';
+  try {
+    apiOrigin = new URL(TIKWM_API_URL).origin;
+  } catch {
+    /* keep default */
+  }
+  try {
+    const response = await fetch(TIKWM_API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': DESKTOP_UA,
+        Accept: 'application/json, text/plain, */*',
+        Origin: apiOrigin,
+        Referer: `${apiOrigin}/`,
+      },
+      body: JSON.stringify({
+        url: info.normalizedUrl,
+        count: 12,
+        cursor: 0,
+        // No `web: 1`: that switches every URL to tikwm's hotlink-gated host.
+        hd: 1,
+      }),
+      signal,
+    });
+    if (!response.ok) {
+      await cancelResponseBody(response);
+      console.warn(
+        `[${label}] provider=tikwm status=http_${response.status} durationMs=${
+          Date.now() - started
+        }`
+      );
+      return null;
+    }
+    const payload = await response.json().catch(() => null);
+    if (!payload || payload.code !== 0 || !payload.data) {
+      console.warn(
+        `[${label}] provider=tikwm status=no_data code=${
+          payload && payload.code
+        } durationMs=${Date.now() - started}`
+      );
+      return null;
+    }
+    if (options.signal && options.signal.aborted) return null;
+    const mapped = await mapTikwmPayload(payload.data, info, {
+      signal: options.signal,
+      ffmpegAvailable: FFMPEG_AVAILABLE,
+    });
+    if (!mapped) return null;
+    if (options.signal && options.signal.aborted) return null;
+    console.log(
+      `[${label}] provider=tikwm status=success type=${mapped.type} durationMs=${
+        Date.now() - started
+      }`
+    );
+    return mapped;
+  } catch (error) {
+    if (!(options.signal && options.signal.aborted)) {
+      console.warn(
+        `[${label}] provider=tikwm status=failed durationMs=${
+          Date.now() - started
+        }:`,
+        String((error && error.message) || error).slice(0, 160)
+      );
+    }
+    return null;
+  }
+}
+
+/* --- TikTok via cobalt (staggered tunnel attempts + oEmbed metadata) ----- */
+
+function settleWithin(promise, ms, fallback) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+async function fetchTikTokMeta(url, signal) {
+  const timeout = AbortSignal.timeout(TIKTOK_OEMBED_TIMEOUT_MS);
+  const combined =
+    signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([signal, timeout])
+      : timeout;
+  try {
+    const response = await fetch(
+      `https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`,
+      {
+        headers: { 'User-Agent': DESKTOP_UA, Accept: 'application/json' },
+        signal: combined,
+      }
+    );
+    if (!response.ok) {
+      await cancelResponseBody(response);
+      return {};
+    }
+    const data = await response.json().catch(() => null);
+    if (!data || typeof data !== 'object') return {};
+    return {
+      title: typeof data.title === 'string' ? data.title : undefined,
+      author: typeof data.author_name === 'string' ? data.author_name : undefined,
+      thumbnail:
+        typeof data.thumbnail_url === 'string' ? data.thumbnail_url : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function tryTikTokCobaltOnce(url, info, signal) {
+  const result = await tryCobaltInstances(url, {
+    mode: 'video',
+    signal,
+    // Probing is done here instead of inside tryCobaltInstances so a dead
+    // tunnel can trigger another staggered attempt.
+    accept: null,
+    platform: (info && info.platform) || 'tiktok',
+  });
+  if (!result) return 'nothing';
+  // A still image tunnel from cobalt is usually its fallback cover, not the
+  // post's media; leave TikTok photo posts to tikwm/Boxland/yt-dlp instead of
+  // returning a lone cover as a successful download.
+  if (result.kind === 'image') return 'nothing';
+
+  // Recover author + numeric id from Cobalt's `tiktok_<author>_<id>`
+  // filename. Falls back to the URL.
+  const fnMatch = String(result.title || '').match(/^tiktok_(.+)_(\d+)$/);
+  const fnAuthor = fnMatch ? fnMatch[1] : '';
+  const videoId =
+    (fnMatch && fnMatch[2]) || tiktokVideoIdFromUrl(url) || result.id || '';
+  result.id = videoId;
+  const canonical = fnAuthor
+    ? `https://www.tiktok.com/@${fnAuthor}/video/${videoId}`
+    : url || info.normalizedUrl;
+
+  let stream = '';
+  let expectVideo = false;
+  if (result.kind === 'video') {
+    stream = result.streamUrl;
+    expectVideo = true;
+  } else if (result.kind === 'picker' && result.videos.length) {
+    stream = result.videos[0].url;
+    expectVideo = true;
+  } else if (result.kind === 'audio') {
+    stream = result.streamUrl;
+  }
+
+  // A tunnel is a promise, not a file: read the first bytes before accepting
+  // it. The oEmbed lookup runs alongside the probe; its title is nice to
+  // have, the file is the answer (the filename stands in after the grace).
+  const metaLookup = fetchTikTokMeta(canonical, signal);
+  if (stream) {
+    const probe = await probeStream(stream, {
+      expect: expectVideo ? 'video' : undefined,
+      signal,
+    });
+    if (probe.verdict !== 'ok') return null;
+    if (probe.sizeBytes) result.sizeBytes = probe.sizeBytes;
+  }
+  const meta = await settleWithin(metaLookup, TIKTOK_META_GRACE_MS, {});
+  const canonicalUsername = usernameFromUrl(canonical) || fnAuthor;
+  result.meta = {
+    title:
+      meta.title ||
+      (fnAuthor ? `TikTok by @${fnAuthor}` : result.title || 'TikTok Video'),
+    username: canonicalUsername || '',
+    authorName: meta.author || '',
+    thumbnail: meta.thumbnail || '',
+  };
+  result.id = videoId || result.id;
+  result.permalink = canonical;
+  return result;
+}
+
+async function resolveTikTokViaCobalt(info, options = {}) {
+  if (!COBALT_ENABLED || !COBALT_CONFIGURED || !info) return null;
+  if (!providerAllowed(info.platform, 'cobalt')) return null;
+  const started = Date.now();
+  const url = info.normalizedUrl;
+  let winnerMeta = null;
+  if (!parallelRacingEnabled(info.platform)) {
+    // Sequential mode: try the staggered tunnel attempts one at a time
+    // (no hedge timers, no concurrent requests), stopping at the first one
+    // that streams.
+    for (let i = 0; i < TIKTOK_TUNNEL_ATTEMPTS; i += 1) {
+      if (options.signal && options.signal.aborted) break;
+      let result;
+      try {
+        result = await tryTikTokCobaltOnce(url, info, options.signal);
+      } catch {
+        break;
+      }
+      if (result === 'nothing') break;
+      if (result) {
+        winnerMeta = result;
+        break;
+      }
+    }
+  } else {
+    const raceAbort = new AbortController();
+    const raceSignal =
+      options.signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([options.signal, raceAbort.signal])
+        : raceAbort.signal;
+    let settled = false;
+    const attempt = async () => {
+      if (settled || raceSignal.aborted) return null;
+      let result;
+      try {
+        result = await tryTikTokCobaltOnce(url, info, raceSignal);
+      } catch (error) {
+        if (raceSignal.aborted) return null;
+        return null;
+      }
+      if (result === 'nothing') {
+        settled = true;
+        return null;
+      }
+      if (result) {
+        settled = true;
+        raceAbort.abort();
+      }
+      return result;
+    };
+    const attempts = [attempt()];
+    for (let i = 1; i < TIKTOK_TUNNEL_ATTEMPTS; i += 1) {
+      const previous = attempts[i - 1];
+      const hedge = new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), TIKTOK_TUNNEL_HEDGE_MS);
+        if (typeof timer.unref === 'function') timer.unref();
+      });
+      attempts.push(
+        Promise.race([previous.catch(() => null), hedge]).then(() => attempt())
+      );
+    }
+    await new Promise((resolve) => {
+      let pending = attempts.length;
+      let done = false;
+      attempts.forEach((promise) => {
+        promise
+          .then((value) => {
+            if (done) return;
+            if (value) {
+              done = true;
+              winnerMeta = value;
+              resolve();
+              return;
+            }
+            pending -= 1;
+            if (pending === 0) resolve();
+          })
+          .catch(() => {
+            if (done) return;
+            pending -= 1;
+            if (pending === 0) resolve();
+          });
+      });
+    });
+  }
+  if (!winnerMeta) return null;
+  const result = winnerMeta;
+  const meta = result.meta || {};
+  const mapped = mapCobaltResult(info, result, {
+    engine: 'cobalt',
+    meta: {
+      id: result.id || info.mediaId,
+      title: meta.title,
+      username: meta.username,
+      nickname: meta.authorName || meta.username,
+      cover: meta.thumbnail,
+    },
+    coverUrl: meta.thumbnail,
+    audioTitle: meta.title,
+    permalink: result.permalink,
+    baseName:
+      result.id && meta.username
+        ? sanitizeFilename(`tiktok_${meta.username}_${result.id}`)
+        : undefined,
+  });
+  if (!mapped) return null;
+  console.log(
+    `[tiktok-resolve] provider=cobalt status=success type=${mapped.type} durationMs=${
+      Date.now() - started
+    }`
+  );
+  return mapped;
+}
+
+/* --- Racing a new provider against an existing resolver chain ------------ */
+
+async function resolveViaCobalt(info, options = {}) {
+  if (!COBALT_ENABLED || !COBALT_CONFIGURED || !info) return null;
+  if (!providerAllowed(info.platform, 'cobalt')) return null;
+  const started = Date.now();
+  const label = `${info.platform}-resolve`;
+  const result = await tryCobaltInstances(info.normalizedUrl, {
+    mode: 'video',
+    signal: options.signal,
+    platform: info.platform,
+  });
+  if (!result) return null;
+  if (options.signal && options.signal.aborted) return null;
+  // Video-only platforms: a still image tunnel or all-photo picker is almost
+  // always cobalt's cover fallback, not a result for the pasted link.
+  if (VIDEO_ONLY_COBALT_PLATFORMS.has(info.platform)) {
+    if (
+      result.kind === 'image' ||
+      (result.kind === 'picker' && !result.videos.length)
+    ) {
+      return null;
+    }
+  }
+  const mapped = mapCobaltResult(info, result, { engine: 'cobalt' });
+  if (!mapped) return null;
+  console.log(
+    `[${label}] provider=cobalt status=success type=${mapped.type} durationMs=${
+      Date.now() - started
+    }`
+  );
+  return mapped;
+}
+
+// Runs the existing resolver chain alongside the extra racers (cobalt/tikwm).
+// The first usable result wins and the losers are aborted. When every racer
+// fails, the existing chain's own error is preserved so status codes and
+// messages stay unchanged.
+async function raceWithExisting(
+  label,
+  existingRunner,
+  extraRacers,
+  fallbackError,
+  platform
+) {
+  if (!extraRacers || !extraRacers.length) {
+    return existingRunner(new AbortController().signal);
+  }
+  let existingError = null;
+  const existingEntry = {
+    name: 'existing',
+    run: async (signal) => {
+      try {
+        return await existingRunner(signal);
+      } catch (error) {
+        existingError = error;
+        throw error;
+      }
+    },
+  };
+  // In sequential mode try the extra providers (tikwm/cobalt) before the
+  // existing chain, so a slow yt-dlp fallback inside that chain cannot run
+  // ahead of them. In parallel mode the existing chain starts first as before.
+  const racers = parallelRacingEnabled(platform)
+    ? [existingEntry, ...extraRacers]
+    : [...extraRacers, existingEntry];
+  const winner = await raceResolvers(label, racers, platform);
+  if (winner) return winner;
+  if (existingError instanceof ApiError) throw existingError;
+  if (fallbackError) throw fallbackError;
+  return null;
+}
+
+function cobaltExtraRacer(info, name = 'cobalt') {
+  return {
+    name,
+    run: async (signal) => {
+      const data = await resolveViaCobalt(info, { signal });
+      return data && !isSilentVideoData(data) ? data : null;
+    },
+  };
+}
+
 async function resolveTikTokMedia(info) {
-  return resolveBoxlandThenYtDlp(info, PLATFORM_ERROR_MESSAGES.tiktok);
+  maybePruneMergedTempFiles();
+  const message = PLATFORM_ERROR_MESSAGES.tiktok;
+  const extraRacers = [];
+  if (
+    TIKWM_ENABLED &&
+    TIKWM_CONFIGURED &&
+    providerAllowed('tiktok', 'tikwm')
+  ) {
+    extraRacers.push({
+      name: 'tikwm',
+      run: async (signal) => {
+        const data = await resolveViaTikwm(info, { signal });
+        return data && !isSilentVideoData(data) ? data : null;
+      },
+    });
+  }
+  if (
+    COBALT_ENABLED &&
+    COBALT_CONFIGURED &&
+    providerAllowed('tiktok', 'cobalt')
+  ) {
+    extraRacers.push({
+      name: 'tiktok-cobalt',
+      run: async (signal) => {
+        const data = await resolveTikTokViaCobalt(info, { signal });
+        return data && !isSilentVideoData(data) ? data : null;
+      },
+    });
+  }
+  if (!extraRacers.length) {
+    return resolveBoxlandThenYtDlp(info, message);
+  }
+  return raceWithExisting(
+    'tiktok-resolve',
+    (signal) => resolveBoxlandThenYtDlp(info, message, undefined, { signal }),
+    extraRacers,
+    new ApiError(502, message, 'NO_MEDIA'),
+    'tiktok'
+  );
 }
 
 async function resolveFacebookMedia(info) {
@@ -5479,20 +8318,32 @@ async function resolveFacebookMedia(info) {
   // 1. Race: OmniDL backend (gallery-dl for photos, yt-dlp for videos)
   //    against the btch /fbdown API. Both run at the same time; whichever
   //    returns usable media first wins and the other is aborted.
-  const racers = [
-    {
+  const racers = [];
+  if (OMNIDL_ENABLED && providerAllowed('facebook', 'omnidl')) {
+    racers.push({
       name: 'omnidl',
       run: (signal) => resolveViaOmniDl(info, { signal }),
-    },
-  ];
-  if (BTCH_API_ENABLED && BTCH_API_BASE_URL) {
+    });
+  }
+  if (
+    BTCH_API_ENABLED &&
+    BTCH_API_BASE_URL &&
+    providerAllowed('facebook', 'btch')
+  ) {
     racers.push({
       name: 'btch-fbdown',
       run: (signal) => resolveViaBtchApi(info, { signal }),
     });
   }
+  if (
+    COBALT_ENABLED &&
+    COBALT_CONFIGURED &&
+    providerAllowed('facebook', 'cobalt')
+  ) {
+    racers.push(cobaltExtraRacer(info));
+  }
   try {
-    const raced = await raceResolvers(label, racers);
+    const raced = await raceResolvers(label, racers, 'facebook');
     if (raced && !isSilentVideoData(raced)) return raced;
   } catch (error) {
     console.warn(
@@ -5629,6 +8480,7 @@ function vkPayloadField(text, key) {
 async function resolveViaVkScrape(info, options = {}) {
   if (!FFMPEG_AVAILABLE) return null;
   if (!info || info.platform !== 'vk') return null;
+  if (!providerAllowed('vk', 'vk-scrape')) return null;
   if (options.signal && options.signal.aborted) return null;
   const videoId = vkVideoIdFromUrl(info.normalizedUrl);
   if (!videoId) return null;
@@ -5735,12 +8587,22 @@ async function resolveVkMedia(info) {
   // Race: VK page scraping (al_video.php) against yt-dlp. Both run at the
   // same time; whichever returns usable media first wins and the other is
   // aborted (its child process is killed).
-  const racers = [
-    {
+  const racers = [];
+  if (providerAllowed('vk', 'vk-scrape')) {
+    racers.push({
       name: 'vk-scrape',
       run: (signal) => resolveViaVkScrape(info, { signal }),
-    },
-    {
+    });
+  }
+  if (
+    COBALT_ENABLED &&
+    COBALT_CONFIGURED &&
+    providerAllowed('vk', 'cobalt')
+  ) {
+    racers.push(cobaltExtraRacer(info));
+  }
+  if (YT_DLP_ENABLED && providerAllowed('vk', 'ytdlp')) {
+    racers.push({
       name: 'ytdlp',
       run: async (signal) => {
         try {
@@ -5751,9 +8613,9 @@ async function resolveVkMedia(info) {
           return null;
         }
       },
-    },
-  ];
-  const winner = await raceResolvers(label, racers);
+    });
+  }
+  const winner = await raceResolvers(label, racers, 'vk');
   if (winner && !isSilentVideoData(winner)) {
     console.log(
       `[${label}] provider=${
@@ -6022,29 +8884,51 @@ function mapVimeoVideo(data, info) {
   };
 }
 
-async function resolveViaVimeoApi(info) {
+async function resolveViaVimeoApi(info, options = {}) {
+  if (options.signal && options.signal.aborted) return null;
+  if (!providerAllowed('vimeo', 'vimeo-api')) return null;
   const id = extractVimeoId(info && info.normalizedUrl);
   if (!id) return null;
   const hash = extractVimeoHash(info.normalizedUrl);
   const data = await fetchVimeoVideo(id, hash);
-  const mapped = mapVimeoVideo(data, info);
-  if (!mapped) {
+  if (options.signal && options.signal.aborted) return null;
+  const renditions = vimeoRenditions(data);
+  if (!renditions.length) {
     throw new ApiError(
       404,
       'This Vimeo video does not expose a downloadable MP4. It may be private, embedded-only, or region-locked.',
       'UNAVAILABLE'
     );
   }
+  // Progressive links are streamed through this server (both preview and
+  // download go through /api/media), so verify the best rendition really
+  // streams from here. Vimeo answers some hosting/region IPs with 403 on
+  // these signed links; without this check the result would look successful
+  // while every download returns 502.
+  const probe = await probeStream(renditions[0].url, {
+    expect: 'video',
+    timeoutMs: 8000,
+    signal: options.signal,
+  });
+  if (probe.verdict !== 'ok') {
+    throw new ApiError(
+      502,
+      'Vimeo did not return a playable stream from this server. It may be region-locked or blocking this host - try again later.',
+      'SERVICE_ERROR'
+    );
+  }
+  const mapped = mapVimeoVideo(data, info);
   return mapped;
 }
 
-async function resolveVimeoMedia(info) {
+async function resolveVimeoExisting(info, signal) {
   maybePruneMergedTempFiles();
+  if (signal && signal.aborted) return null;
   const started = Date.now();
 
   let directError = null;
   try {
-    const data = await resolveViaVimeoApi(info);
+    const data = await resolveViaVimeoApi(info, { signal });
     if (data) {
       console.log(
         `[vimeo-resolve] provider=vimeo-api status=success durationMs=${
@@ -6054,6 +8938,7 @@ async function resolveVimeoMedia(info) {
       return data;
     }
   } catch (error) {
+    if (signal && signal.aborted) return null;
     directError = error;
     console.warn(
       `[vimeo-resolve] provider=vimeo-api status=failed durationMs=${
@@ -6062,28 +8947,59 @@ async function resolveVimeoMedia(info) {
       String((error && error.message) || '').slice(0, 200)
     );
   }
+  if (signal && signal.aborted) return null;
 
-  const fallbackStarted = Date.now();
-  try {
-    const data = await resolveViaYtDlp('vimeo', info.normalizedUrl);
-    console.log(
-      `[vimeo-resolve] provider=ytdlp status=success durationMs=${
-        Date.now() - fallbackStarted
-      } totalMs=${Date.now() - started}`
-    );
-    return data;
-  } catch (error) {
-    console.warn(
-      `[vimeo-resolve] provider=ytdlp status=failed durationMs=${
-        Date.now() - fallbackStarted
-      } totalMs=${Date.now() - started}:`,
-      String((error && error.message) || '').slice(0, 200)
-    );
-    if (directError instanceof ApiError && directError.status === 404) {
-      throw directError;
+  if (YT_DLP_ENABLED && providerAllowed('vimeo', 'ytdlp')) {
+    const fallbackStarted = Date.now();
+    try {
+      const data = await resolveViaYtDlp(
+        'vimeo',
+        info.normalizedUrl,
+        undefined,
+        signal ? { signal } : {}
+      );
+      console.log(
+        `[vimeo-resolve] provider=ytdlp status=success durationMs=${
+          Date.now() - fallbackStarted
+        } totalMs=${Date.now() - started}`
+      );
+      return data;
+    } catch (error) {
+      if (signal && signal.aborted) return null;
+      console.warn(
+        `[vimeo-resolve] provider=ytdlp status=failed durationMs=${
+          Date.now() - fallbackStarted
+        } totalMs=${Date.now() - started}:`,
+        String((error && error.message) || '').slice(0, 200)
+      );
     }
-    throw new ApiError(502, PLATFORM_ERROR_MESSAGES.vimeo, 'NO_MEDIA');
   }
+  if (directError instanceof ApiError && directError.status === 404) {
+    throw directError;
+  }
+  if (directError instanceof ApiError && directError.status === 502) {
+    throw directError;
+  }
+  throw new ApiError(502, PLATFORM_ERROR_MESSAGES.vimeo, 'NO_MEDIA');
+}
+
+async function resolveVimeoMedia(info) {
+  const extraRacers = [];
+  if (
+    COBALT_ENABLED &&
+    COBALT_CONFIGURED &&
+    providerAllowed('vimeo', 'cobalt')
+  ) {
+    extraRacers.push(cobaltExtraRacer(info));
+  }
+  if (!extraRacers.length) return resolveVimeoExisting(info);
+  return raceWithExisting(
+    'vimeo-resolve',
+    (signal) => resolveVimeoExisting(info, signal),
+    extraRacers,
+    new ApiError(502, PLATFORM_ERROR_MESSAGES.vimeo, 'NO_MEDIA'),
+    'vimeo'
+  );
 }
 
 /* --- Dailymotion: its own API first, yt-dlp fallback ------------------- */
@@ -6485,6 +9401,7 @@ function mapDailymotionVideo(data, id, info) {
 }
 
 async function resolveViaDailymotionApi(info) {
+  if (!providerAllowed('dailymotion', 'dailymotion-api')) return null;
   const id = extractDailymotionId(info && info.normalizedUrl);
   if (!id) return null;
   const { data } = await fetchDailymotionMetadata(id);
@@ -6538,6 +9455,7 @@ async function getDailymotionToken() {
 }
 
 async function resolveViaDailymotionOfficial(info) {
+  if (!providerAllowed('dailymotion', 'dailymotion-official')) return null;
   const id = extractDailymotionId(info && info.normalizedUrl);
   if (!id) return null;
   const token = await getDailymotionToken();
@@ -6621,8 +9539,9 @@ async function resolveViaDailymotionOfficial(info) {
   return base;
 }
 
-async function resolveDailymotionMedia(info) {
+async function resolveDailymotionExisting(info, signal) {
   maybePruneMergedTempFiles();
+  if (signal && signal.aborted) return null;
   const started = Date.now();
   let directError = null;
 
@@ -6637,6 +9556,7 @@ async function resolveDailymotionMedia(info) {
       return data;
     }
   } catch (error) {
+    if (signal && signal.aborted) return null;
     directError = error;
     console.warn(
       `[dailymotion-resolve] provider=dailymotion-api status=failed durationMs=${
@@ -6645,6 +9565,7 @@ async function resolveDailymotionMedia(info) {
       String((error && error.message) || '').slice(0, 200)
     );
   }
+  if (signal && signal.aborted) return null;
 
   try {
     const official = await resolveViaDailymotionOfficial(info);
@@ -6657,34 +9578,63 @@ async function resolveDailymotionMedia(info) {
       return official;
     }
   } catch (error) {
+    if (signal && signal.aborted) return null;
     console.warn(
       `[dailymotion-resolve] provider=dailymotion-official status=failed:`,
       String((error && error.message) || '').slice(0, 200)
     );
     if (!directError && error instanceof ApiError) directError = error;
   }
+  if (signal && signal.aborted) return null;
 
-  const fallbackStarted = Date.now();
-  try {
-    const data = await resolveViaYtDlp('dailymotion', info.normalizedUrl);
-    console.log(
-      `[dailymotion-resolve] provider=ytdlp status=success durationMs=${
-        Date.now() - fallbackStarted
-      } totalMs=${Date.now() - started}`
-    );
-    return data;
-  } catch (error) {
-    console.warn(
-      `[dailymotion-resolve] provider=ytdlp status=failed durationMs=${
-        Date.now() - fallbackStarted
-      } totalMs=${Date.now() - started}:`,
-      String((error && error.message) || '').slice(0, 200)
-    );
-    if (directError instanceof ApiError && directError.status === 404) {
-      throw directError;
+  if (YT_DLP_ENABLED && providerAllowed('dailymotion', 'ytdlp')) {
+    const fallbackStarted = Date.now();
+    try {
+      const data = await resolveViaYtDlp(
+        'dailymotion',
+        info.normalizedUrl,
+        undefined,
+        signal ? { signal } : {}
+      );
+      console.log(
+        `[dailymotion-resolve] provider=ytdlp status=success durationMs=${
+          Date.now() - fallbackStarted
+        } totalMs=${Date.now() - started}`
+      );
+      return data;
+    } catch (error) {
+      if (signal && signal.aborted) return null;
+      console.warn(
+        `[dailymotion-resolve] provider=ytdlp status=failed durationMs=${
+          Date.now() - fallbackStarted
+        } totalMs=${Date.now() - started}:`,
+        String((error && error.message) || '').slice(0, 200)
+      );
     }
-    throw new ApiError(502, PLATFORM_ERROR_MESSAGES.dailymotion, 'NO_MEDIA');
   }
+  if (directError instanceof ApiError && directError.status === 404) {
+    throw directError;
+  }
+  throw new ApiError(502, PLATFORM_ERROR_MESSAGES.dailymotion, 'NO_MEDIA');
+}
+
+async function resolveDailymotionMedia(info) {
+  const extraRacers = [];
+  if (
+    COBALT_ENABLED &&
+    COBALT_CONFIGURED &&
+    providerAllowed('dailymotion', 'cobalt')
+  ) {
+    extraRacers.push(cobaltExtraRacer(info));
+  }
+  if (!extraRacers.length) return resolveDailymotionExisting(info);
+  return raceWithExisting(
+    'dailymotion-resolve',
+    (signal) => resolveDailymotionExisting(info, signal),
+    extraRacers,
+    new ApiError(502, PLATFORM_ERROR_MESSAGES.dailymotion, 'NO_MEDIA'),
+    'dailymotion'
+  );
 }
 
 // Dailymotion variants are usually MPEG-TS segments (no init segment), which
@@ -6962,21 +9912,55 @@ async function resolveInstagramMedia(info) {
   // 1. Race: OmniDL backend (gallery-dl, then yt-dlp, with the Instagram
   //    cookies) against the btch /igdl API. Both run at the same time;
   //    whichever returns usable media first wins and the other is aborted.
-  const racers = [
-    {
+  const racers = [];
+  if (OMNIDL_ENABLED && providerAllowed('instagram', 'omnidl')) {
+    racers.push({
       name: 'omnidl',
       run: (signal) => resolveViaOmniDl(info, { signal }),
-    },
-  ];
-  if (BTCH_API_ENABLED && BTCH_API_BASE_URL) {
+    });
+  }
+  if (
+    BTCH_API_ENABLED &&
+    BTCH_API_BASE_URL &&
+    providerAllowed('instagram', 'btch')
+  ) {
     racers.push({
       name: 'btch-igdl',
       run: (signal) => resolveViaBtchApi(info, { signal }),
     });
   }
+  if (
+    COBALT_ENABLED &&
+    COBALT_CONFIGURED &&
+    providerAllowed('instagram', 'cobalt')
+  ) {
+    racers.push(cobaltExtraRacer(info));
+  }
   try {
-    const raced = await raceResolvers(label, racers);
-    if (raced && !isSilentVideoData(raced)) return raced;
+    const raced = await raceResolvers(label, racers, 'instagram');
+    if (raced && !isSilentVideoData(raced)) {
+      // Instagram photo posts: always verify audio availability, whichever
+      // racer won. If the winner is photos and a yt-dlp probe finds a music
+      // track, present the post as a video (image looped over the audio).
+      if (
+        raced.type === 'photos' &&
+        !raced.video &&
+        FFMPEG_AVAILABLE &&
+        !instagramAudioChecked.has(raced)
+      ) {
+        const probe = await probeInstagramPhotoAudio(info, {});
+        if (probe) {
+          const withAudio = await instagramPhotoWithAudio(info, probe, {});
+          if (withAudio) {
+            console.log(
+              `[${label}] provider=audio-check status=success type=video`
+            );
+            return withAudio;
+          }
+        }
+      }
+      return raced;
+    }
   } catch (error) {
     console.warn(
       `[${label}] provider=race-omnidl+btch status=failed:`,
@@ -7031,7 +10015,7 @@ async function resolveInstagramMedia(info) {
   }
 }
 
-async function resolveThreadsMedia(info) {
+async function resolveThreadsExisting(info, signal) {
   maybePruneMergedTempFiles();
   const started = Date.now();
   const label = 'threads-resolve';
@@ -7040,7 +10024,10 @@ async function resolveThreadsMedia(info) {
   //    are expanded with Threads cookies + a crawler UA in the handler).
   //    Bundled yt-dlp has no Threads extractor, so putting the OmniDL
   //    yt-dlp stage first only added a slow guaranteed failure there.
-  const publicApiData = await resolveViaThreadsApi(info);
+  let publicApiData = null;
+  if (THREADS_API_ENABLED && providerAllowed('threads', 'threads-api')) {
+    publicApiData = await resolveViaThreadsApi(info);
+  }
   if (publicApiData && !isSilentVideoData(publicApiData)) {
     return publicApiData;
   }
@@ -7049,48 +10036,80 @@ async function resolveThreadsMedia(info) {
       `[${label}] provider=public-api status=silent_video; trying OmniDL/yt-dlp merge`
     );
   }
+  if (signal && signal.aborted) return null;
 
-  // 2. OmniDL backend (yt-dlp stage) with the Threads cookies — covers
+  // 2. OmniDL backend (yt-dlp stage) with the Threads cookies - covers
   //    yt-dlp builds that do support Threads and login-gated posts.
-  try {
-    const omnidl = await resolveViaOmniDl(info, {
-      timeoutMs: THREADS_YTDLP_TIMEOUT_MS,
-    });
-    if (omnidl) return omnidl;
-  } catch (error) {
-    console.warn(
-      `[${label}] provider=omnidl status=failed:`,
-      String((error && error.message) || '').slice(0, 200)
-    );
+  if (OMNIDL_ENABLED && providerAllowed('threads', 'omnidl')) {
+    try {
+      const omnidl = await resolveViaOmniDl(info, {
+        timeoutMs: THREADS_YTDLP_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
+      });
+      if (omnidl) return omnidl;
+    } catch (error) {
+      console.warn(
+        `[${label}] provider=omnidl status=failed:`,
+        String((error && error.message) || '').slice(0, 200)
+      );
+    }
   }
+  if (signal && signal.aborted) return null;
 
   // 3. yt-dlp + ffmpeg with the Threads cookies.
-  const fallbackStarted = Date.now();
-  try {
-    const data = await resolveViaYtDlp(
-      'threads',
-      info.normalizedUrl,
-      THREADS_YTDLP_TIMEOUT_MS
-    );
-    console.log(
-      `[${label}] provider=ytdlp status=success durationMs=${
-        Date.now() - fallbackStarted
-      } totalMs=${Date.now() - started}`
-    );
-    return data;
-  } catch (error) {
-    console.warn(
-      `[${label}] provider=ytdlp status=failed durationMs=${
-        Date.now() - fallbackStarted
-      } totalMs=${Date.now() - started}:`,
-      String((error && error.message) || '').slice(0, 200)
-    );
-    throw new ApiError(
+  if (YT_DLP_ENABLED && providerAllowed('threads', 'ytdlp')) {
+    const fallbackStarted = Date.now();
+    try {
+      const data = await resolveViaYtDlp(
+        'threads',
+        info.normalizedUrl,
+        THREADS_YTDLP_TIMEOUT_MS,
+        signal ? { signal } : {}
+      );
+      console.log(
+        `[${label}] provider=ytdlp status=success durationMs=${
+          Date.now() - fallbackStarted
+        } totalMs=${Date.now() - started}`
+      );
+      return data;
+    } catch (error) {
+      console.warn(
+        `[${label}] provider=ytdlp status=failed durationMs=${
+          Date.now() - fallbackStarted
+        } totalMs=${Date.now() - started}:`,
+        String((error && error.message) || '').slice(0, 200)
+      );
+      if (signal && signal.aborted) return null;
+    }
+  }
+  throw new ApiError(
+    502,
+    'Could not read this Threads post. It may be private, deleted, or require login.',
+    'NO_MEDIA'
+  );
+}
+
+async function resolveThreadsMedia(info) {
+  const extraRacers = [];
+  if (
+    COBALT_ENABLED &&
+    COBALT_CONFIGURED &&
+    providerAllowed('threads', 'cobalt')
+  ) {
+    extraRacers.push(cobaltExtraRacer(info));
+  }
+  if (!extraRacers.length) return resolveThreadsExisting(info);
+  return raceWithExisting(
+    'threads-resolve',
+    (signal) => resolveThreadsExisting(info, signal),
+    extraRacers,
+    new ApiError(
       502,
       'Could not read this Threads post. It may be private, deleted, or require login.',
       'NO_MEDIA'
-    );
-  }
+    ),
+    'threads'
+  );
 }
 
 const MIME_PARAM_EXT = {
@@ -7483,6 +10502,7 @@ function mapYtDlpInfo(info, source, inputUrl, options = {}) {
       formatId: String(audioFormat.format_id || ''),
       ext: audioExt || 'm4a',
       filename: audioName,
+      audioOnly: true,
     });
     audio = {
       url: `/api/ytdlp/media?t=${audioToken}`,
@@ -7490,6 +10510,42 @@ function mapYtDlpInfo(info, source, inputUrl, options = {}) {
         `/api/ytdlp/media?t=${audioToken}&dl=1&fn=` +
         encodeURIComponent(audioName),
       title: '',
+    };
+    if (ffmpegAvailable) {
+      const mp3Name = `${base}.mp3`;
+      audio.mp3Url = `/api/ytdlp/media?t=${audioToken}&fmt=mp3`;
+      audio.mp3 = `${audio.mp3Url}&dl=1&fn=${encodeURIComponent(mp3Name)}`;
+    }
+  } else if (ffmpegAvailable && muxedSource && formatHasAudio(videoFormat.format)) {
+    // No separate audio stream (many TikTok videos expose only a muxed MP4).
+    // Keep a token for that stream so the server can extract its soundtrack
+    // and transcode it to MP3 on demand.
+    const sourceFormat = videoFormat.format;
+    const sourceExt =
+      String(
+        sourceFormat.ext || extensionFromUrl(sourceFormat.url, '.mp4')
+      )
+        .toLowerCase()
+        .replace(/^\./, '') || 'mp4';
+    const audioToken = storeYtDlpMedia({
+      inputUrl: sourceUrl,
+      platform: source,
+      cookiesPath,
+      formatId: String(sourceFormat.format_id || ''),
+      ext: sourceExt,
+      filename: `${base}-audio.${sourceExt}`,
+      audioOnly: true,
+    });
+    const mp3Name = `${base}.mp3`;
+    const mp3Url = `/api/ytdlp/media?t=${audioToken}&fmt=mp3`;
+    const mp3Download = `${mp3Url}&dl=1&fn=${encodeURIComponent(mp3Name)}`;
+    audio = {
+      url: mp3Url,
+      download: mp3Download,
+      mp3: mp3Download,
+      mp3Url,
+      title: '',
+      converted: true,
     };
   }
 
@@ -7532,6 +10588,10 @@ function mapYtDlpInfo(info, source, inputUrl, options = {}) {
 
 function runYtDlp(inputUrl, timeoutMs = YT_DLP_TIMEOUT_MS, options = {}) {
   return new Promise((resolve, reject) => {
+    if (!YT_DLP_ENABLED) {
+      reject(new Error('yt-dlp is disabled'));
+      return;
+    }
     if (!YT_DLP_PATH) {
       reject(new Error('yt-dlp is not configured'));
       return;
@@ -7703,6 +10763,10 @@ function setYtDlpCache(key, data) {
 }
 
 async function resolveViaYtDlp(source, inputUrl, timeoutMs, options = {}) {
+  if (!YT_DLP_ENABLED) throw new Error('yt-dlp is disabled');
+  if (!providerAllowed(source, 'ytdlp')) {
+    throw new Error(`yt-dlp is disabled for ${source}`);
+  }
   const cookiesPath =
     options.cookiesPath !== undefined
       ? options.cookiesPath
@@ -8417,6 +11481,163 @@ async function handleMedia(req, res, requestUrl) {
 // URLs cannot be replayed by the normal media proxy. Stream the bytes straight
 // from yt-dlp instead, using an unguessable server-side token instead of a
 // user-supplied URL. This keeps the route from becoming an open downloader.
+// Streams a server-held remote URL (cobalt tunnel/redirect, tikwm CDN or
+// tikwm-hosted media) through /api/ytdlp/media?t=<token>. Range requests,
+// HEAD, Content-Disposition downloads and the provider Referer/User-Agent are
+// handled here; the upstream host is never exposed as an open proxy. Redirect
+// hops are re-validated (https, public host) before being followed.
+async function handleRemoteMedia(req, res, requestUrl, entry) {
+  const remoteUrl = isSafeRemoteMediaUrl(entry.remoteUrl);
+  if (!remoteUrl) {
+    throw new ApiError(
+      502,
+      'This media link is no longer valid. Resolve the link again.'
+    );
+  }
+  const download = requestUrl.searchParams.get('dl') === '1';
+  const ext =
+    String(entry.ext || '')
+      .toLowerCase()
+      .replace(/^\./, '') || 'mp4';
+  const requestedName = sanitizeFilename(
+    String(requestUrl.searchParams.get('fn') || entry.filename || `media.${ext}`)
+  );
+  const headers = {
+    'user-agent': DESKTOP_UA,
+    accept: '*/*',
+    'accept-language': 'en-US,en;q=0.9',
+  };
+  if (entry.referer) headers.referer = entry.referer;
+  if (
+    typeof req.headers.range === 'string' &&
+    /^bytes=\d*-\d*(?:\s*,\s*\d*-\d*)*$/.test(req.headers.range.trim())
+  ) {
+    headers.range = req.headers.range.trim();
+  }
+
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), MEDIA_TIMEOUT_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  let clientGone = false;
+  res.once('close', () => {
+    clientGone = true;
+    clearTimeout(timer);
+    abort.abort();
+  });
+
+  let upstream = null;
+  let current = remoteUrl;
+  for (let hop = 0; hop <= MAX_SHORT_LINK_REDIRECTS; hop += 1) {
+    let candidate;
+    try {
+      candidate = await fetch(current, {
+        headers,
+        redirect: 'manual',
+        signal: abort.signal,
+      });
+    } catch {
+      if (clientGone) return;
+      throw new ApiError(
+        502,
+        'Could not reach the media server. Please try again.'
+      );
+    }
+    const location = candidate.headers.get('location');
+    if ([301, 302, 303, 307, 308].includes(candidate.status) && location) {
+      await cancelResponseBody(candidate);
+      if (hop === MAX_SHORT_LINK_REDIRECTS) {
+        upstream = null;
+        break;
+      }
+      let next;
+      try {
+        next = new URL(location, current);
+      } catch {
+        upstream = null;
+        break;
+      }
+      if (
+        next.protocol !== 'https:' ||
+        next.username ||
+        next.password ||
+        isPrivateOrLocalHost(next.hostname)
+      ) {
+        upstream = null;
+        break;
+      }
+      current = next.href;
+      continue;
+    }
+    upstream = candidate;
+    break;
+  }
+  if (!upstream) {
+    if (clientGone) return;
+    throw new ApiError(
+      502,
+      'Could not reach the media server. Please try again.'
+    );
+  }
+  if (!upstream.ok) {
+    const status = upstream.status;
+    await cancelResponseBody(upstream);
+    if (clientGone) return;
+    throw new ApiError(
+      502,
+      `The media server returned ${status}. Try fetching this link again.`
+    );
+  }
+  const upstreamType = (upstream.headers.get('content-type') || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (/^(text\/html|application\/json|text\/plain|application\/xml)/.test(upstreamType)) {
+    await cancelResponseBody(upstream);
+    throw new ApiError(
+      502,
+      'The media server returned an unexpected response. Try fetching this link again.'
+    );
+  }
+  const usableType =
+    upstreamType && upstreamType !== 'application/octet-stream'
+      ? upstreamType
+      : REMOTE_MEDIA_TYPES[ext] || 'video/mp4';
+  const contentType = usableType;
+
+  res.statusCode = upstream.status === 206 ? 206 : 200;
+  res.setHeader('content-type', contentType);
+  res.setHeader('cache-control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  for (const name of ['content-range', 'accept-ranges', 'last-modified', 'etag']) {
+    const value = upstream.headers.get(name);
+    if (value) res.setHeader(name, value);
+  }
+  if (!upstream.headers.get('content-encoding')) {
+    const length = upstream.headers.get('content-length');
+    if (length) res.setHeader('content-length', length);
+  }
+  if (download) {
+    let filename = requestedName;
+    if (!/\.[a-z0-9]{2,5}$/i.test(filename)) {
+      filename += CONTENT_TYPE_EXT[contentType] || `.${ext}`;
+    }
+    res.setHeader('content-disposition', contentDisposition(filename));
+  }
+  if (req.method === 'HEAD') {
+    res.end();
+    await cancelResponseBody(upstream);
+    return;
+  }
+  if (!upstream.body) {
+    res.end();
+    return;
+  }
+  const stream = Readable.fromWeb(upstream.body);
+  stream.on('error', () => res.destroy());
+  res.on('close', () => stream.destroy());
+  stream.pipe(res);
+}
+
 async function handleYtDlpMedia(req, res, requestUrl) {
   const token = requestUrl.searchParams.get('t') || '';
   const entry = getYtDlpMedia(token);
@@ -8426,17 +11647,29 @@ async function handleYtDlpMedia(req, res, requestUrl) {
       'This download link expired. Resolve the link again.'
     );
   }
+  // MP3 conversion: only audio tokens can be transcoded. A remote token that
+  // is already a real MP3 is streamed as-is (no ffmpeg pass needed).
+  if (requestUrl.searchParams.get('fmt') === 'mp3' && entry.audioOnly) {
+    if (entry.kind === 'remote' && String(entry.ext || '').toLowerCase() === 'mp3') {
+      return handleRemoteMedia(req, res, requestUrl, entry);
+    }
+    return handleYtDlpAudioMp3(req, res, requestUrl, entry);
+  }
+  if (entry.kind === 'remote') {
+    return handleRemoteMedia(req, res, requestUrl, entry);
+  }
   // Boxland hands us separate video/audio files, so the merge path runs
   // ffmpeg directly and does not need yt-dlp.
   if (
     entry.kind === 'boxland-merge' ||
     entry.kind === 'direct-merge' ||
-    entry.kind === 'hls-remux'
+    entry.kind === 'hls-remux' ||
+    entry.kind === 'image-audio'
   ) {
     return handleYtDlpMergedMedia(req, res, requestUrl, entry);
   }
-  if (!YT_DLP_PATH) {
-    throw new ApiError(503, 'yt-dlp is not available on this server.');
+  if (!YT_DLP_ENABLED || !YT_DLP_PATH) {
+    throw new ApiError(503, 'yt-dlp is disabled on this server.');
   }
 
   // Merged (video-only + audio) downloads cannot be muxed reliably to
@@ -8610,6 +11843,325 @@ async function handleYtDlpMedia(req, res, requestUrl) {
 }
 
 /*
+ * MP3 conversion path: an audio token (a separate audio stream, or the
+ * soundtrack of a muxed video when no audio-only format exists) is fetched to
+ * a temp file with yt-dlp, transcoded to a standard 192 kbps MP3 with ffmpeg,
+ * and streamed from disk. Both scratch files are removed afterwards (and by
+ * the merged-temp sweeper if the process dies mid-way).
+ */
+async function handleYtDlpAudioMp3(req, res, requestUrl, entry) {
+  const isRemoteAudio = entry.kind === 'remote';
+  const isDirectAudio = entry.kind === 'direct-audio' || isRemoteAudio;
+  const ytDlpReady = YT_DLP_ENABLED && Boolean(YT_DLP_PATH);
+  if (!FFMPEG_AVAILABLE) {
+    throw new ApiError(503, 'MP3 conversion is not available on this server.');
+  }
+  if (!ytDlpReady && !isDirectAudio) {
+    throw new ApiError(503, 'yt-dlp is disabled on this server.');
+  }
+  if (ytDlpStreams >= YT_DLP_MAX_STREAMS) {
+    throw new ApiError(503, 'Too many media streams are active. Try again in a moment.');
+  }
+  ytDlpStreams += 1;
+
+  const download = requestUrl.searchParams.get('dl') === '1';
+  const sourceExt =
+    String(entry.ext || 'm4a')
+      .toLowerCase()
+      .replace(/^\./, '') || 'm4a';
+  const fallbackName =
+    String(entry.filename || 'audio').replace(/\.[^.]+$/, '') + '.mp3';
+  const requestedName = String(requestUrl.searchParams.get('fn') || fallbackName);
+  const scratchBase = `${MERGE_TEMP_PREFIX}${crypto.randomBytes(9).toString('hex')}`;
+  const sourceFile = path.join(YT_DLP_TEMP_DIR, `${scratchBase}.src.${sourceExt}`);
+  const mp3File = path.join(YT_DLP_TEMP_DIR, `${scratchBase}.mp3`);
+  let child = null;
+  let finished = false;
+  let clientGone = false;
+  let timer;
+
+  const cleanup = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    ytDlpStreams = Math.max(0, ytDlpStreams - 1);
+    // Remove the source and MP3 scratch files plus any yt-dlp `.part`
+    // leftovers sharing the random scratch basename. On Windows an open read
+    // handle can briefly block the delete, so retry once after the stream closes.
+    const removeArtifacts = () => {
+      fsp
+        .readdir(YT_DLP_TEMP_DIR)
+        .then((names) =>
+          Promise.all(
+            names
+              .filter((name) => name.startsWith(scratchBase))
+              .map((name) => fsp.unlink(path.join(YT_DLP_TEMP_DIR, name)).catch(() => {}))
+          )
+        )
+        .catch(() => {});
+    };
+    removeArtifacts();
+    setTimeout(removeArtifacts, 1500).unref();
+  };
+  const kill = () => {
+    try {
+      if (child) child.kill();
+    } catch {
+      /* already gone */
+    }
+  };
+
+  res.once('close', () => {
+    clientGone = true;
+    kill();
+  });
+
+  try {
+    await fsp.mkdir(YT_DLP_TEMP_DIR, { recursive: true });
+  } catch {
+    cleanup();
+    throw new ApiError(502, 'Could not prepare a temporary download folder.');
+  }
+
+  const attempt = (spawnPath, args, label, outputFile) =>
+    new Promise((resolveAttempt) => {
+      if (clientGone) return resolveAttempt(false);
+      let settled = false;
+      let attemptStderr = '';
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (!ok && attemptStderr) {
+          console.warn('[media-mp3] attempt failed:', attemptStderr.slice(-200));
+        }
+        resolveAttempt(ok);
+      };
+      try {
+        child = spawn(spawnPath, args, {
+          windowsHide: true,
+          stdio: ['ignore', 'ignore', 'pipe'],
+        });
+      } catch {
+        finish(false);
+        return;
+      }
+      console.log(label);
+      child.stderr.on('data', (chunk) => {
+        attemptStderr = (attemptStderr + chunk.toString('utf8')).slice(-4000);
+      });
+      timer = setTimeout(() => {
+        kill();
+        finish(false);
+      }, MEDIA_TIMEOUT_MS);
+      timer.unref();
+      child.once('error', () => finish(false));
+      child.once('close', async (code) => {
+        if (code !== 0) {
+          finish(false);
+          return;
+        }
+        try {
+          const outStat = await fsp.stat(outputFile);
+          finish(Boolean(outStat.size));
+        } catch {
+          finish(false);
+        }
+      });
+    });
+
+  const buildYtArgs = (formatSelector) => {
+    const args = [
+      '--ignore-config',
+      '--no-playlist',
+      '--no-warnings',
+      '--no-progress',
+      '--no-colors',
+      '--no-cache-dir',
+      '--socket-timeout',
+      '15',
+      '--retries',
+      '1',
+      '--extractor-retries',
+      '1',
+      '--paths',
+      `temp:${YT_DLP_TEMP_DIR}`,
+    ];
+    if (FFMPEG_PATH && FFMPEG_PATH !== 'ffmpeg') {
+      args.push('--ffmpeg-location', FFMPEG_PATH);
+    }
+    const audioCookies =
+      entry.cookiesPath || cookiesForPlatform(entry.platform || '');
+    if (audioCookies) args.push('--cookies', audioCookies);
+    if (formatSelector) args.push('-f', formatSelector);
+    args.push('-o', sourceFile, entry.inputUrl);
+    return args;
+  };
+
+  const fetchFormat = (formatSelector) =>
+    attempt(
+      YT_DLP_PATH,
+      buildYtArgs(formatSelector),
+      formatSelector === 'bestaudio/best'
+        ? '[media-mp3] fetching audio stream with bestaudio/best'
+        : `[media-mp3] fetching audio stream for ${entry.platform || 'media'}`,
+      sourceFile
+    );
+
+  const ffmpegInputArgs = isRemoteAudio
+    ? [
+        '-user_agent',
+        DESKTOP_UA,
+        ...(entry.referer ? ['-referer', entry.referer] : []),
+      ]
+    : [];
+  const convertArgs = (input, extraInputArgs = []) => [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    ...extraInputArgs,
+    '-i',
+    input,
+    '-vn',
+    '-map',
+    '0:a:0',
+    '-c:a',
+    'libmp3lame',
+    '-b:a',
+    '192k',
+    '-f',
+    'mp3',
+    mp3File,
+  ];
+
+  // Two kinds of audio tokens:
+  //  - direct-audio / remote: Boxland, cobalt or tikwm handed us a playable
+  //    audio or muxed video URL, so ffmpeg reads it straight from the CDN
+  //    (with a yt-dlp retry for Boxland links if the link has expired).
+  //  - yt-dlp tokens: the signed stream is fetched to a scratch file first.
+  const directAudioUrl = isRemoteAudio
+    ? isSafeRemoteMediaUrl(entry.remoteUrl)
+    : isDirectAudio
+      ? normalizeMediaUrl(entry.directAudioUrl)
+      : null;
+  if (isDirectAudio && !directAudioUrl) {
+    cleanup();
+    throw new ApiError(
+      502,
+      'Could not convert this video to MP3. Try again in a moment.'
+    );
+  }
+
+  let ok = false;
+  let fetchedSource = false;
+  if (isDirectAudio) {
+    ok = await attempt(
+      FFMPEG_PATH,
+      convertArgs(directAudioUrl, ffmpegInputArgs),
+      '[media-mp3] extracting direct audio to MP3 with ffmpeg',
+      mp3File
+    );
+    if (!ok && !clientGone && entry.inputUrl && ytDlpReady) {
+      await fsp.unlink(mp3File).catch(() => {});
+      ok = await fetchFormat('bestaudio/best');
+      fetchedSource = ok;
+    }
+  } else {
+    ok = await fetchFormat(String(entry.formatId || ''));
+    fetchedSource = ok;
+    if (!ok && !clientGone && entry.formatId) {
+      await fsp.unlink(sourceFile).catch(() => {});
+      // Retry once preferring any audio stream, else the best single stream,
+      // in case the available formats changed between resolve and download.
+      ok = await fetchFormat('bestaudio/best');
+      fetchedSource = ok;
+    }
+  }
+
+  if (ok && fetchedSource && !clientGone) {
+    ok = await attempt(
+      FFMPEG_PATH,
+      convertArgs(sourceFile),
+      '[media-mp3] converting audio to MP3 with ffmpeg',
+      mp3File
+    );
+  }
+
+  if (!ok) {
+    cleanup();
+    if (clientGone) return;
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    throw new ApiError(
+      502,
+      'Could not convert this video to MP3. Try again in a moment.'
+    );
+  }
+
+  let size;
+  try {
+    size = (await fsp.stat(mp3File)).size;
+  } catch {
+    cleanup();
+    throw new ApiError(502, 'The converted MP3 disappeared before it could be sent.');
+  }
+
+  res.setHeader('content-type', 'audio/mpeg');
+  res.setHeader('cache-control', 'no-store');
+  res.setHeader('accept-ranges', 'bytes');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (download) {
+    res.setHeader('content-disposition', contentDisposition(requestedName));
+  }
+
+  if (req.method === 'HEAD') {
+    res.setHeader('content-length', String(size));
+    cleanup();
+    res.end();
+    return;
+  }
+
+  let start = 0;
+  let end = size - 1;
+  const range = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+  const match = range.match(/^bytes=(\d*)-(\d*)$/);
+  if (match) {
+    if (match[1] !== '') start = Number(match[1]);
+    if (match[2] !== '') end = Number(match[2]);
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start < 0 ||
+      end < start ||
+      start >= size
+    ) {
+      res.setHeader('content-range', `bytes */${size}`);
+      cleanup();
+      throw new ApiError(416, 'That byte range cannot be served.');
+    }
+    end = Math.min(end, size - 1);
+    res.statusCode = 206;
+    res.setHeader('content-range', `bytes ${start}-${end}/${size}`);
+  }
+  res.setHeader('content-length', String(end - start + 1));
+
+  const stream = fs.createReadStream(mp3File, { start, end });
+  stream.on('error', () => {
+    cleanup();
+    res.destroy();
+  });
+  res.once('finish', cleanup);
+  res.once('close', () => {
+    stream.destroy();
+    cleanup();
+  });
+  stream.pipe(res);
+}
+
+/*
  * Muxed download path: either yt-dlp downloads the chosen video-only +
  * audio-only streams and has ffmpeg merge them, or Boxland has already given
  * us direct video/audio URLs and ffmpeg muxes those. The result is a temp
@@ -8617,6 +12169,18 @@ async function handleYtDlpMedia(req, res, requestUrl) {
  * Range requests are supported on the finished file.
  */
 async function handleYtDlpMergedMedia(req, res, requestUrl, entry) {
+  const directMergeKinds = new Set([
+    'boxland-merge',
+    'direct-merge',
+    'hls-remux',
+    'image-audio',
+  ]);
+  if (
+    !directMergeKinds.has(entry.kind) &&
+    (!YT_DLP_ENABLED || !YT_DLP_PATH)
+  ) {
+    throw new ApiError(503, 'yt-dlp is disabled on this server.');
+  }
   if (ytDlpStreams >= YT_DLP_MAX_STREAMS) {
     throw new ApiError(503, 'Too many media streams are active. Try again in a moment.');
   }
@@ -8681,6 +12245,26 @@ async function handleYtDlpMergedMedia(req, res, requestUrl, entry) {
 
   const isBoxlandMerge =
     entry.kind === 'boxland-merge' || entry.kind === 'direct-merge';
+  const isImageAudio = entry.kind === 'image-audio';
+  const imageAudioUrls = isImageAudio
+    ? (Array.isArray(entry.imageUrls) ? entry.imageUrls : [])
+        .map((value) => normalizeMediaUrl(value))
+        .filter(Boolean)
+        .slice(0, 10)
+    : [];
+  const imageAudioUrl = isImageAudio
+    ? normalizeMediaUrl(entry.directAudioUrl)
+    : null;
+  if (
+    isImageAudio &&
+    (!imageAudioUrls.length || !imageAudioUrl || !FFMPEG_AVAILABLE)
+  ) {
+    cleanup();
+    throw new ApiError(
+      502,
+      'Could not prepare this video with audio. Try again in a moment.'
+    );
+  }
   const isHlsRemux = entry.kind === 'hls-remux';
   const hlsRemuxUrl = isHlsRemux ? normalizeMediaUrl(entry.directVideoUrl) : null;
   const hlsHostAllowed =
@@ -8799,7 +12383,57 @@ async function handleYtDlpMergedMedia(req, res, requestUrl, entry) {
     });
 
   let merged = false;
-  if (isHlsRemux) {
+  if (isImageAudio) {
+    // Instagram photo post with a music track: loop the still image(s)
+    // over the audio and mux an MP4 (stream copy for audio; libx264 only
+    // when available, else mpeg4 — a still frame re-encodes instantly).
+    // -headers is an *input* option: it must sit immediately before each
+    // -i (a global placement is rejected by ffmpeg).
+    const headerArg = `User-Agent: ${DESKTOP_UA}\r\nReferer: https://www.instagram.com/\r\n`;
+    const imageArgs = [];
+    for (const imageUrl of imageAudioUrls) {
+      imageArgs.push('-headers', headerArg, '-loop', '1', '-framerate', '25', '-i', imageUrl);
+    }
+    const audioInputIndex = imageAudioUrls.length;
+    imageArgs.push('-headers', headerArg, '-i', imageAudioUrl);
+    const filterParts = imageAudioUrls
+      .map((_, index) => `[${index}:v]format=yuv420p[v${index}]`)
+      .join(';');
+    const concatInputs = imageAudioUrls
+      .map((_, index) => `[v${index}]`)
+      .join('');
+    const filterGraph =
+      imageAudioUrls.length > 1
+        ? `${filterParts};${concatInputs}concat=n=${imageAudioUrls.length}:v=1:a=0[vout]`
+        : '[0:v]format=yuv420p[vout]';
+    const baseArgs = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      ...imageArgs,
+      '-filter_complex',
+      filterGraph,
+      '-map',
+      '[vout]',
+      '-map',
+      `${audioInputIndex}:a:0`,
+      '-shortest',
+    ];
+    merged = await attemptMerge(
+      FFMPEG_PATH,
+      [...baseArgs, '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'copy', '-f', 'mp4', tempFile],
+      '[media-merge] looping instagram photo over its audio track'
+    );
+    if (!merged && !clientGone) {
+      await fsp.unlink(tempFile).catch(() => {});
+      merged = await attemptMerge(
+        FFMPEG_PATH,
+        [...baseArgs, '-c:v', 'mpeg4', '-q:v', '4', '-c:a', 'copy', '-f', 'mp4', tempFile],
+        '[media-merge] looping instagram photo over its audio track (mpeg4 fallback)'
+      );
+    }
+  } else if (isHlsRemux) {
     // Pinterest HLS-only video: resolve the master playlist to its single
     // fragmented-MP4 media files (ffmpeg's HLS demuxer mishandles their
     // byte ranges) and remux those; fall back to feeding the .m3u8 itself.
@@ -8897,7 +12531,7 @@ async function handleYtDlpMergedMedia(req, res, requestUrl, entry) {
       ],
       '[media-merge] merging boxland video+audio with ffmpeg'
     );
-    if (!merged && !clientGone && entry.inputUrl && YT_DLP_PATH) {
+    if (!merged && !clientGone && entry.inputUrl && YT_DLP_ENABLED && YT_DLP_PATH) {
       // Boxland occasionally hands back an audio file that fails at download
       // time (its server returns 422). Extract the same post with yt-dlp
       // and merge those streams instead of failing the download.
@@ -9082,6 +12716,8 @@ function contentDisposition(filename) {
 
 const LEGACY_PAGE_REDIRECTS = new Map([
   ['/index.html', '/'],
+  ['/tiktok.html', '/tiktok'],
+  ['/tiktok-mp3.html', '/tiktok-mp3'],
   ['/pinterest.html', '/pinterest'],
   ['/facebook.html', '/facebook'],
   ['/threads.html', '/threads'],
@@ -9102,7 +12738,7 @@ async function serveStatic(req, res, requestUrl) {
   try {
     pathname = decodeURIComponent(requestUrl.pathname);
   } catch {
-    return notFound(res, req);
+    return notFound(res, req, requestUrl.pathname);
   }
 
   const legacy = LEGACY_PAGE_REDIRECTS.get(pathname);
@@ -9115,7 +12751,17 @@ async function serveStatic(req, res, requestUrl) {
     return;
   }
 
+  if (pathname === '/404.html') {
+    return notFound(res, req, pathname);
+  }
+
   if (pathname === '/' || pathname === '') pathname = '/index.html';
+  if (pathname === '/tiktok' || pathname === '/tiktok/') {
+    pathname = '/tiktok.html';
+  }
+  if (pathname === '/tiktok-mp3' || pathname === '/tiktok-mp3/') {
+    pathname = '/tiktok-mp3.html';
+  }
   if (pathname === '/pinterest' || pathname === '/pinterest/') {
     pathname = '/pinterest.html';
   }
@@ -9158,14 +12804,14 @@ async function serveStatic(req, res, requestUrl) {
 
   const filePath = path.join(PUBLIC_DIR, path.normalize(pathname));
   if (filePath !== PUBLIC_DIR && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
-    return notFound(res, req);
+    return notFound(res, req, pathname);
   }
 
   let body;
   try {
     body = await fsp.readFile(filePath);
   } catch {
-    return notFound(res, req);
+    return notFound(res, req, pathname);
   }
 
   const ext = path.extname(filePath).toLowerCase();
@@ -9186,7 +12832,7 @@ async function serveStatic(req, res, requestUrl) {
     res.statusCode = 200;
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', cache);
-    if (isHtml) res.setHeader('Vary', 'Host');
+    if (isHtml) res.setHeader('Vary', 'Host, Accept-Encoding');
     setSecurityHeaders(res);
     res.end();
     return;
@@ -9649,6 +13295,7 @@ function adminSettingsView() {
     'VIMEO_CLIENT_BASIC',
     'DAILYMOTION_ACCESS_TOKEN',
     'DAILYMOTION_CLIENT_SECRET',
+    'COBALT_API_KEY',
   ]) {
     secrets[key] = maskSecretValue(adminSetting(key));
   }
@@ -9671,6 +13318,17 @@ function adminSettingsView() {
       BOXLAND_API_BASE_URLS: BOXLAND_API_BASES.join(', '),
       BOXLAND_ENABLED: BOXLAND_ENABLED,
       BOXLAND_DAILY_LIMIT_PER_KEY: BOXLAND_DAILY_LIMIT_PER_KEY,
+      COBALT_ENABLED: COBALT_ENABLED,
+      COBALT_API_URLS: COBALT_API_URLS.join('\n'),
+      COBALT_TIMEOUT_MS: COBALT_TIMEOUT_MS,
+      TIKWM_ENABLED: TIKWM_ENABLED,
+      TIKWM_API_URL: TIKWM_API_URL,
+      TIKWM_TIMEOUT_MS: TIKWM_TIMEOUT_MS,
+      TIKTOK_TUNNEL_ATTEMPTS: TIKTOK_TUNNEL_ATTEMPTS,
+      PARALLEL_RACING_ENABLED: PARALLEL_RACING_ENABLED,
+      YT_DLP_ENABLED: YT_DLP_ENABLED,
+      PROVIDER_ACCESS: PROVIDER_ACCESS,
+      PLATFORM_PARALLEL: PLATFORM_PARALLEL,
       THREADS_API_ENABLED: THREADS_API_ENABLED,
       THREADS_API_URL: THREADS_API_URL,
       VIMEO_CLIENT_ID: String(adminSetting('VIMEO_CLIENT_ID') || ''),
@@ -9714,6 +13372,7 @@ function adminSettingsView() {
       COOKIES_WATCH_INTERVAL_MS: COOKIES_WATCH_INTERVAL_MS,
     },
     secrets,
+    providers: PLATFORM_PROVIDERS,
     adsTxt: String(adminSettings.adsTxt || ''),
     blockedIps: storedIpList('blockedIps'),
     adminAllowIps: storedIpList('adminAllowIps'),
@@ -9729,6 +13388,14 @@ const ADMIN_PLAIN_KEYS = [
   'BOXLAND_API_BASE_URLS',
   'BOXLAND_ENABLED',
   'BOXLAND_DAILY_LIMIT_PER_KEY',
+  'COBALT_ENABLED',
+  'COBALT_API_URLS',
+  'TIKWM_ENABLED',
+  'TIKWM_API_URL',
+  'PARALLEL_RACING_ENABLED',
+  'YT_DLP_ENABLED',
+  'PROVIDER_ACCESS',
+  'PLATFORM_PARALLEL',
   'THREADS_API_ENABLED',
   'THREADS_API_URL',
   'VIMEO_CLIENT_ID',
@@ -9754,6 +13421,10 @@ const ADMIN_PLAIN_KEYS = [
 ];
 const ADMIN_BOOL_KEYS = new Set([
   'BOXLAND_ENABLED',
+  'COBALT_ENABLED',
+  'TIKWM_ENABLED',
+  'PARALLEL_RACING_ENABLED',
+  'YT_DLP_ENABLED',
   'THREADS_API_ENABLED',
   'GALLERY_DL_ENABLED',
   'OMNIDL_ENABLED',
@@ -9762,6 +13433,7 @@ const ADMIN_BOOL_KEYS = new Set([
 ]);
 const ADMIN_SECRET_KEYS = [
   'BOXLAND_API_KEYS',
+  'COBALT_API_KEY',
   'VIMEO_ACCESS_TOKEN',
   'VIMEO_CLIENT_SECRET',
   'VIMEO_CLIENT_BASIC',
@@ -9790,6 +13462,14 @@ async function handleAdminSettingsPost(req, res) {
   for (const key of ADMIN_PLAIN_KEYS) {
     if (!(key in incoming)) continue;
     const value = incoming[key];
+    if (key === 'PROVIDER_ACCESS') {
+      next[key] = normalizeProviderAccess(value);
+      continue;
+    }
+    if (key === 'PLATFORM_PARALLEL') {
+      next[key] = normalizePlatformParallel(value);
+      continue;
+    }
     if (ADMIN_BOOL_KEYS.has(key)) {
       next[key] = value === true || value === 'true' || value === 1;
       continue;
@@ -9802,6 +13482,18 @@ async function handleAdminSettingsPost(req, res) {
         const [min, max] = NUMBER_SETTINGS[key];
         next[key] = Math.min(Math.max(Math.round(parsed), min), max);
       }
+      continue;
+    }
+    if (key === 'COBALT_API_URLS') {
+      const normalized = normalizeCobaltEndpoints(value);
+      if (normalized.length) next[key] = normalized.join(', ');
+      else delete next[key];
+      continue;
+    }
+    if (key === 'TIKWM_API_URL') {
+      const normalized = normalizeTikwmApiUrl(value);
+      if (normalized) next[key] = normalized;
+      else delete next[key];
       continue;
     }
     if (key === 'PUBLIC_ORIGIN') {
@@ -9857,6 +13549,7 @@ function handleAdminCacheClear(req, res) {
   if (!requireAdminSession(req, res)) return;
   resolveResultCache.clear();
   ytDlpCache.clear();
+  resetCobaltState();
   console.log('[admin] resolve caches cleared');
   return sendJson(res, req, 200, { ok: true });
 }
@@ -9909,6 +13602,24 @@ async function handleRequest(req, res) {
   }
 
   try {
+    // Canonical page URLs: one 301 combining www->apex and trailing-slash
+    // removal (query string preserved). API/file routes are unaffected.
+    const canonicalLocation = canonicalRedirectLocation({
+      method: req.method,
+      pathname: requestUrl.pathname,
+      search: requestUrl.search,
+      host: requestHostname(req),
+      publicOrigin: PUBLIC_ORIGIN,
+    });
+    if (canonicalLocation) {
+      res.statusCode = 301;
+      res.setHeader('Location', canonicalLocation);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      setSecurityHeaders(res);
+      res.end();
+      return;
+    }
+
     const ipError = enforceIpRules(req, requestUrl.pathname);
     if (ipError) {
       return sendJson(res, req, 403, { ok: false, error: ipError });
@@ -10139,7 +13850,19 @@ function start() {
       OMNIDL_ENABLED ? 'on' : 'off'
     } (cookies) -> boxland -> yt-dlp | threads: api -> omnidl -> yt-dlp | threads API ${
       THREADS_API_ENABLED && THREADS_API_URL ? 'on' : 'off'
-    } | vk: yt-dlp | vimeo/dailymotion: own API -> yt-dlp fallback`
+    } | vk: scrape + yt-dlp | vimeo/dailymotion: own API -> yt-dlp fallback`
+  );
+  console.log(
+    `  cobalt: ${
+      COBALT_CONFIGURED
+        ? `${COBALT_API_URLS.length} endpoint(s) [${COBALT_API_URLS.join(', ')}]`
+        : 'off'
+    } | tikwm: ${TIKWM_CONFIGURED ? TIKWM_API_URL : 'off'} | both race every platform`
+  );
+  console.log(
+    `  parallel racing: ${
+      PARALLEL_RACING_ENABLED ? 'on' : 'off (providers run one at a time)'
+    } | yt-dlp: ${YT_DLP_ENABLED ? 'enabled' : 'disabled'} | per-platform provider switches: /ui`
   );
   console.log('  admin panel: /ui (4-digit PIN + username/password)');
 
@@ -10237,6 +13960,9 @@ const INITIAL_SETTING_VALUES = {
   BOXLAND_TOTAL_TIMEOUT_MS,
   BOXLAND_MAX_CONCURRENCY,
   BOXLAND_DAILY_LIMIT_PER_KEY,
+  COBALT_TIMEOUT_MS,
+  TIKWM_TIMEOUT_MS,
+  TIKTOK_TUNNEL_ATTEMPTS,
   MEDIA_TIMEOUT_MS,
   RESOLVE_CACHE_TTL_MS,
   YT_DLP_CACHE_TTL_MS,
@@ -10254,7 +13980,9 @@ module.exports = {
   server,
   handleRequest,
   mapYtDlpInfo,
+  resolveViaYtDlp,
   getYtDlpMedia,
+  storeYtDlpMedia,
   pruneMergedTempFiles,
   YT_DLP_COOKIES,
   MERGE_TEMP_MAX_AGE_MS,
@@ -10314,6 +14042,48 @@ module.exports = {
   mapBoxlandPayload,
   resolveViaBoxland,
   resolveBoxlandThenYtDlp,
+  normalizeCobaltEndpoint,
+  normalizeCobaltEndpoints,
+  providerAllowed,
+  parallelRacingEnabled,
+  PLATFORM_PROVIDERS,
+  defaultProviderAccess,
+  normalizeProviderAccess,
+  defaultPlatformParallel,
+  normalizePlatformParallel,
+  publicCobaltServes,
+  cobaltMediaKind,
+  parseCobaltResponse,
+  requestCobaltInstance,
+  tryCobaltInstances,
+  probeStream,
+  looksLikeImageBytes,
+  defaultCobaltAccept,
+  mapCobaltResult,
+  resolveViaCobalt,
+  resolveTikTokViaCobalt,
+  resetCobaltState,
+  fetchTikTokMeta,
+  tikwmAbsoluteUrl,
+  pickTikwmCover,
+  codecProbeReferer,
+  checkVideoCodecCompatible,
+  mapTikwmPayload,
+  resolveViaTikwm,
+  settleWithin,
+  raceWithExisting,
+  mediaRefererForUrl,
+  platformMediaReferer,
+  isSafeRemoteMediaUrl,
+  remoteTokenEntry,
+  buildRemoteAudio,
+  buildExtractedAudioFromRemote,
+  handleRemoteMedia,
+  normalizeTikwmApiUrl,
+  COBALT_DEFAULT_URLS,
+  COBALT_SERVICE_HOSTS,
+  TIKTOK_TUNNEL_HEDGE_MS,
+  TIKTOK_TUNNEL_ATTEMPTS,
   buildThreadsApiUrl,
   mapThreadsApiPayload,
   resolveViaThreadsApi,
@@ -10346,6 +14116,8 @@ module.exports = {
   resolveViaOmniDl,
   mapOmniGalleryRows,
   mapOmniYtDlpInfo,
+  probeInstagramPhotoAudio,
+  instagramPhotoWithAudio,
   isSilentVideoData,
   cookiesForPlatform,
   parseCookieFile,
@@ -10386,6 +14158,8 @@ module.exports = {
   buildAdsTxt,
   buildRobotsTxt,
   buildSitemap,
+  canonicalRedirectLocation,
+  requestHostname,
   normalizeAdsenseClient,
   shouldTrustProxy,
   isKoyebHosted,

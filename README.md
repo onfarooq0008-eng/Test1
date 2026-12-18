@@ -3,7 +3,13 @@
 A small, self-hosted media downloader built with plain Node.js and vanilla
 HTML/CSS/JS — no frameworks, no npm dependencies, no build step.
 
-- **TikTok** (`/`) — MP4s through Boxland first, with yt-dlp as fallback.
+- **Home** (`/`) — all-platform hub: paste a link from any supported platform
+  and it is detected and resolved automatically.
+- **TikTok** (`/tiktok`) — MP4s raced in parallel through Boxland, tikwm and
+  cobalt (first usable result wins), with yt-dlp as fallback.
+- **TikTok MP3** (`/tiktok-mp3`) — dedicated audio-first page: converts the
+  sound of TikTok videos and photo slideshows to a real 192 kbps MP3 with
+  ffmpeg. The MP3 button is also available on `/tiktok` and the hub.
 - **Pinterest** (`/pinterest`) - pin videos and images through the OmniDL
   backend (gallery-dl) first, then a direct Pinterest page/CDN scrape, then
   Boxland, then yt-dlp.
@@ -22,7 +28,7 @@ HTML/CSS/JS — no frameworks, no npm dependencies, no build step.
   through Dailymotion's own player-metadata API + HLS media route first, with
   yt-dlp as fallback.
 
-![FastMediaDL](public/favicon.svg)
+![FastMediaDL](public/logo-512.png)
 
 ## Features
 
@@ -36,8 +42,18 @@ HTML/CSS/JS — no frameworks, no npm dependencies, no build step.
 - TikTok and Facebook resolution through the
   [Boxland](https://boxland.app/video-downloader-api) API with round-robin key
   rotation and ordered endpoint failover, then yt-dlp + ffmpeg as the fallback
+- **Cobalt + tikwm racers**: every supported platform also races cobalt
+  (multiple editable instances, tunnel-first, per-instance cooldown, link
+  refusal memo) alongside its existing resolver chain, and TikTok additionally
+  races tikwm (HD/no-watermark video, photo carousels, music). The first
+  usable result wins and the other racers are aborted. Cobalt endpoints, API
+  key, timeout and tikwm toggle/URL are editable live in `/ui`
 - Any video that comes back without audio is automatically merged with its
   audio track through ffmpeg instead of being served mute
+- Real MP3 conversion for TikTok results: ffmpeg transcodes the audio stream
+  (or extracts the soundtrack of a muxed video) to a 192 kbps MP3 on the
+  server for both Boxland and yt-dlp results. The `/tiktok-mp3` page promotes
+  the MP3 button to the primary action
 - Pinterest through the [OmniDL](https://github.com/DzarelDeveloper/OmniDL)
   backend (gallery-dl), then a direct pin page/CDN scrape, then Boxland, then
   yt-dlp + ffmpeg
@@ -78,7 +94,8 @@ HTML/CSS/JS — no frameworks, no npm dependencies, no build step.
 ### Windows (bundled Node.js)
 
 Double-click **`start.cmd`**. It uses the portable Node.js in `tools\node`,
-starts the server, and opens <http://localhost:3000>. The other tools are at
+starts the server, and opens <http://localhost:3000>. The other pages are at
+<http://localhost:3000/tiktok>, <http://localhost:3000/tiktok-mp3>,
 <http://localhost:3000/pinterest>, <http://localhost:3000/facebook>,
 <http://localhost:3000/threads>, <http://localhost:3000/instagram>,
 <http://localhost:3000/vk>, <http://localhost:3000/vimeo> and
@@ -161,6 +178,18 @@ HTTP surface.
 | `BOXLAND_TOTAL_TIMEOUT_MS` | `25000` | Total Boxland budget before yt-dlp takes over (5–60 s) |
 | `BOXLAND_MAX_CONCURRENCY` | `2` | Maximum concurrent Boxland requests (1–8). Extra requests go straight to yt-dlp |
 | `BOXLAND_DAILY_LIMIT_PER_KEY` | `100` | Resolver calls allowed per Boxland key per UTC day (1–100000). A key at its cap is skipped until the next day; if every key is capped, requests fall through to yt-dlp. Raise only for paid plans with a higher daily limit |
+| `COBALT_ENABLED` | enabled | Set to `0`/`false` to skip the cobalt racer on every platform |
+| `COBALT_API_URLS` | `https://co.otomir23.me/, https://cobaltapi.cjs.nz/` | Comma/space/newline-separated HTTPS cobalt endpoints (public or self-hosted, up to 10, deduplicated, no private/local hosts). Public instances are only asked for hosts in cobalt's service list; self-hosted endpoints are tried for every URL. Editable in `/ui` |
+| `COBALT_API_KEY` | unset | Optional key sent as `Authorization: Api-Key <key>` to self-hosted cobalt instances. Server-side only, masked in `/ui` |
+| `COBALT_TIMEOUT_MS` | `15000` | Per-request cobalt timeout (2–30 s). All eligible instances are queried concurrently and the first usable answer wins; Instagram always gets at least 15 s. Transient 429/5xx/network failures retry twice; a timeout does not |
+| `TIKWM_ENABLED` | enabled | Set to `0`/`false` to skip the tikwm TikTok racer |
+| `TIKWM_API_URL` | `https://www.tikwm.com/api/` | tikwm API endpoint (public HTTPS host) used for TikTok video, carousel and music resolution |
+| `TIKWM_TIMEOUT_MS` | `8000` | Timeout for one tikwm API request (2–30 s) |
+| `TIKTOK_TUNNEL_ATTEMPTS` | `3` | Staggered cobalt tunnel attempts for TikTok links (1–5; each extra attempt starts when the previous fails or after a 1.2 s hedge) |
+| `PARALLEL_RACING_ENABLED` | enabled | Set to `0`/`false` to stop concurrent racing: each platform's providers run one at a time in order instead (Pinterest still prefers videos over photos) |
+| `YT_DLP_ENABLED` | enabled | Set to `0`/`false` to turn yt-dlp off everywhere (resolution and token downloads). Editable in `/ui` |
+| `PROVIDER_ACCESS` | all enabled | Optional JSON matrix to disable providers per platform, e.g. `{"tiktok":{"cobalt":false}}`. Easier to edit with the checkbox matrix in `/ui` |
+| `PLATFORM_PARALLEL` | all enabled | Optional JSON map to stop parallel racing for specific platforms, e.g. `{"tiktok":false}`; those platforms run their remaining providers sequentially. Also a column in the `/ui` provider matrix |
 | `THREADS_API_ENABLED` | enabled | Set to `0`/`false` to skip the free public Threads API (runs after the OmniDL stage, before yt-dlp) |
 | `THREADS_API_URL` | `https://backend1.tioo.eu.org/threads` | Public Threads resolver endpoint (HTTPS, public host; may contain `{url}`). No key is required |
 | `BTCH_API_ENABLED` / `BTCH_API_BASE_URL` / `BTCH_API_TIMEOUT_MS` | enabled / `https://backend1.tioo.eu.org` / `12000` | Free keyless btch-downloader API (`/igdl`, `/fbdown`, `/pinterest`) racing OmniDL for Instagram/Facebook/Pinterest — first usable (video-priority for Pinterest) result wins, loser aborted. Editable in the admin panel |
@@ -225,7 +254,9 @@ Current crawlable routes:
 
 | Route | Page |
 | --- | --- |
-| `/` | TikTok downloader |
+| `/` | All-platform hub (auto-detects any supported platform) |
+| `/tiktok` | TikTok video downloader |
+| `/tiktok-mp3` | TikTok MP3 downloader (audio-first) |
 | `/pinterest` | Pinterest downloader |
 | `/facebook` | Facebook downloader |
 | `/threads` | Threads downloader |
@@ -256,14 +287,21 @@ the same source works on localhost, a staging host, and the production domain:
   `og:image:type`, `og:image:secure_url` and image alt text.
 - **Structured data** — `Organization` (with logo and contact point), `WebSite`,
   `WebApplication`, `FAQPage` and `BreadcrumbList` JSON-LD on the relevant pages.
-- **Sitemaps** — `/sitemap.xml` lists all thirteen routes with priorities and
-  image entries for the eight tool pages; `/robots.txt` points at it.
+- **Sitemaps** — `/sitemap.xml` lists all fifteen routes with priorities and
+  image entries for the ten tool pages; `/robots.txt` points at it.
 - **On-page keywords** — each tool page has a keyword-rich “about this tool”
   section, descriptive headings, FAQ answers and internal links to the other
-  seven tools. This is what actually helps rankings; `meta keywords` are emitted
+  tools. This is what actually helps rankings; `meta keywords` are emitted
   for completeness but Google ignores them.
 - **Fast, mobile-first pages** — gzip, responsive layouts, 16px inputs, 44px tap
   targets, lazy-loaded galleries and no third-party JavaScript.
+- **Homepage hub + canonical URLs** — `/` is the all-platform hub (title/H1
+  cover all eight tools; links from any supported platform are auto-detected),
+  the TikTok tool has its own page at `/tiktok`, and the audio-first TikTok MP3
+  page lives at `/tiktok-mp3`. Page URLs redirect in one
+  301 hop to the canonical form (www → apex when `PUBLIC_ORIGIN` is set, and
+  trailing slash removed, query preserved); unknown page URLs return a real
+  404 with a branded page that links to every tool.
 
 After deploying:
 
@@ -282,20 +320,20 @@ After deploying:
 
 | Endpoint | What it does |
 | --- | --- |
-| `GET /api/resolve?url=<tiktok link>` | Resolve a TikTok link to metadata and proxied media links (Boxland, then yt-dlp) |
-| `GET /api/pinterest/resolve?url=<pin link>` | Resolve a Pinterest pin (OmniDL gallery-dl, page scrape, Boxland, then yt-dlp) |
-| `GET /api/facebook/resolve?url=<facebook link>` | Resolve a public Facebook video or reel (Boxland, then yt-dlp) |
-| `GET /api/threads/resolve?url=<threads link>` | Resolve a public Threads video, photo or carousel (share-link expansion with cookies, then public API, OmniDL, yt-dlp) |
-| `GET /api/instagram/resolve?url=<instagram link>` | Resolve a public Instagram reel, video, photo or carousel (OmniDL, then Boxland, then yt-dlp) |
-| `GET /api/vk/resolve?url=<vk link>` | Resolve a public VK or VK Video link through yt-dlp |
-| `GET /api/vimeo/resolve?url=<vimeo link>` | Resolve a public or unlisted Vimeo video (Vimeo API, then yt-dlp) |
-| `GET /api/dailymotion/resolve?url=<dailymotion link>` | Resolve a public Dailymotion video (Dailymotion API, then yt-dlp) |
+| `GET /api/resolve?url=<tiktok link>` | Resolve a TikTok link to metadata and proxied media links (Boxland→yt-dlp raced with tikwm and cobalt) |
+| `GET /api/pinterest/resolve?url=<pin link>` | Resolve a Pinterest pin (OmniDL gallery-dl / btch race + cobalt, page scrape, Boxland, then yt-dlp) |
+| `GET /api/facebook/resolve?url=<facebook link>` | Resolve a public Facebook video or reel (OmniDL / btch / cobalt race, then Boxland → yt-dlp) |
+| `GET /api/threads/resolve?url=<threads link>` | Resolve a public Threads video, photo or carousel (share-link expansion with cookies, then public API/OmniDL/yt-dlp raced with cobalt) |
+| `GET /api/instagram/resolve?url=<instagram link>` | Resolve a public Instagram reel, video, photo or carousel (OmniDL / btch / cobalt race, then Boxland → yt-dlp) |
+| `GET /api/vk/resolve?url=<vk link>` | Resolve a public VK or VK Video link (player-page scrape, yt-dlp and cobalt race) |
+| `GET /api/vimeo/resolve?url=<vimeo link>` | Resolve a public or unlisted Vimeo video (Vimeo API → yt-dlp raced with cobalt) |
+| `GET /api/dailymotion/resolve?url=<dailymotion link>` | Resolve a public Dailymotion video (Dailymotion API → official → yt-dlp raced with cobalt) |
 | `GET /api/dailymotion/media?id=<id>&dl=1&fn=<name.mp4>` | Stream/download the Dailymotion HLS variant as a single MP4 (own-API route; `q=720` selects a rendition) |
 | `GET /api/v1/resolve?url=<any supported link>` | Unified resolver for all eight platforms: auto-detects the platform, normalizes and expands the link, and returns the unified v1 contract plus the legacy fields. The homepage input also uses this automatically for non-TikTok links |
 | `GET /api/v1/file?url=<media url>&dl=1&fn=<name>` | Same hardened streaming proxy as `/api/media` under the v1 name (`u=` also accepted) |
 | `GET /api/v1/health` | Health check (`{success, ok, status, uptime, timestamp}`) |
 | `GET /api/media?u=<url>&dl=1&fn=<name>` | Stream allow-listed media, optionally as a download |
-| `GET /api/ytdlp/media?t=<token>&dl=1&fn=<name>` | Stream a yt-dlp result through a short-lived server-side token |
+| `GET /api/ytdlp/media?t=<token>&dl=1&fn=<name>` | Stream a server-held yt-dlp result, or a cobalt/tikwm remote media token, without exposing the upstream URL. Add `&fmt=mp3` on an audio token to transcode to a 192 kbps MP3 (supports `Range` and `HEAD`) |
 | `GET /api/health` | Health check |
 | `GET /ui` | Admin panel (4-digit PIN, then username/password; see [Admin panel](#admin-panel-ui)) |
 | `GET /ads.txt` | Generated AdSense seller record (or the admin panel's ads.txt override) |
@@ -368,6 +406,29 @@ resolution time — never cookies or credentials.
 
 ### Resolver order
 
+Cobalt and tikwm race in parallel with the chains described below. When
+enabled, `cobalt` is added as an extra racer to TikTok, Instagram, Facebook,
+Pinterest (video-priority race), Threads, VK, Vimeo and Dailymotion: the first
+usable result wins and the losing racers are aborted. When every racer fails,
+the existing chain's own error and status are preserved. TikTok additionally
+races tikwm and cobalt (staggered tunnel attempts up to 3, 1.2 s hedge, first
+bytes probed, oEmbed metadata) alongside Boxland → yt-dlp. Cobalt queries all
+eligible instances concurrently (first usable tunnel/picker/image wins; a
+validated redirect is held until the others settle), keeps a 15 s minimum
+timeout for Instagram, probes tunnels/redirects/images before accepting
+(rejecting empty, HTML and image-for-video answers), benches an instance for
+5 minutes after transient 429/5xx/network failures, remembers link refusals
+for 2 minutes, and skips public instances for hosts outside cobalt's service
+list. Public cobalt instances sometimes fail Instagram themselves with
+`error.api.fetch.empty` (Instagram blocking the instance, not this server);
+adding a self-hosted cobalt instance with Instagram cookies configured in
+`/ui` is the reliable fix. Cobalt and tikwm media URLs are registered as
+server-held `remote` tokens and streamed through `/api/ytdlp/media` with the
+right Referer/User-Agent, `Range`/`HEAD` support, attachment filenames and
+on-demand MP3 extraction — so cobalt instance hosts and tikwm-hosted paths
+never need to be in the `/api/media` allowlist. Setting `COBALT_ENABLED=0` or
+`TIKWM_ENABLED=0` skips them completely.
+
 Instagram and Threads are resolved by the **OmniDL backend first**
 (`gallery-dl --dump-json`, then yt-dlp with `--js-runtimes node:…` — OmniDL's
 `galleryMetadata` → `videoMetadata` chain), using the auto-updated platform
@@ -438,11 +499,11 @@ connections and a refreshed signed URL. With optional partner credentials
 `DAILYMOTION_CLIENT_SECRET`) the official downloads endpoint is tried next.
 yt-dlp is the final fallback.
 
-VK is resolved by **yt-dlp only**:
-`--dump-single-json --no-playlist --skip-download`, with progressive MP4/WebM
-formats whose host is on the media allow-list. HLS-only results are rejected.
-No downloadable URL is ever invented: every link returned comes from an actual
-resolver response and passes the media host allow-list.
+VK races its **player-page scraper** (`al_video.php`, signed HLS remuxed via
+ffmpeg) against yt-dlp (progressive MP4/WebM formats on the media allow-list;
+HLS-only results are rejected) and, when enabled, cobalt. No downloadable URL
+is ever invented: every link returned comes from an actual resolver response
+and passes the media host allow-list.
 
 Some platforms (TikTok in particular) sign CDN URLs to the cookie jar that
 created them, so replaying those URLs through `/api/media` returns 403.
@@ -459,12 +520,50 @@ and Threads still work through their primary resolvers alone.
 ### TikTok
 
 TikTok links (`tiktok.com`, `vm.tiktok.com`, `vt.tiktok.com`, or share text
-containing one) are normalized, short links are expanded, and Boxland resolves
-the video first (sound included via the ffmpeg mux); yt-dlp is the fallback.
-When yt-dlp is used, media is streamed through `/api/ytdlp/media` because
-TikTok signs CDN URLs to yt-dlp's cookie jar. Audio-only and photo posts are
-limited by the extractors; when neither can produce a downloadable video the
-user gets a clear error.
+containing one) are normalized and short links are expanded. The link is then
+raced in parallel by **tikwm** (video/no-watermark HD, photo carousels, music;
+HD `hdplay` is codec-probed for a browser-renderable codec with `play` as
+fallback), **cobalt** (multi-instance, staggered tunnel attempts, oEmbed
+metadata) and the existing **Boxland → yt-dlp** chain. The first usable result
+wins and the others are aborted. When yt-dlp is used, media is streamed
+through `/api/ytdlp/media` because TikTok signs CDN URLs to yt-dlp's cookie
+jar; tikwm/cobalt media always uses server-held remote tokens. Photo
+carousels from tikwm are returned as galleries with their soundtrack; when no
+provider can produce a downloadable video the user gets a clear error.
+
+Every audio result carries a real MP3 option when ffmpeg is available. The
+`audio` object gets `mp3Url`/`mp3` fields pointing at
+`/api/ytdlp/media?t=<token>&fmt=mp3`, for both providers:
+
+- **Boxland results** (the primary TikTok/Instagram/Facebook/Pinterest path):
+  a separate audio format (unless it is already MP3, which is served as-is)
+  or a muxed video with sound gets a `direct-audio` token whose
+  `directAudioUrl` is validated against the media host allow-list. The handler
+  lets ffmpeg read that CDN URL directly, falling back to yt-dlp
+  (`bestaudio/best` on the post URL) if the link fails. A video with no
+  separate audio format also exposes an `audio` object built from its MP3
+  extraction (`converted: true`, `url` = the MP3 URL) so pages that only
+  promote the soundtrack still work.
+- **yt-dlp results**: the audio token (a separate audio stream, or the muxed
+  MP4 when no audio-only format exists) is fetched with yt-dlp to a scratch
+  file in `YT_DLP_TEMP_DIR` (retrying with `bestaudio/best` if the original
+  format id is gone).
+
+The source is then transcoded with
+`ffmpeg -vn -map 0:a:0 -c:a libmp3lame -b:a 192k` and the MP3 is streamed from
+disk with `content-type: audio/mpeg`, `Range` and `HEAD` support and an
+attachment filename on `dl=1`. Scratch files are deleted when the stream
+finishes or the client disconnects, and the temp sweeper clears any leftovers
+after a crash. Tokens that are not audio-only ignore `fmt=mp3`, and tokens
+created without ffmpeg never advertise MP3.
+
+The `/tiktok-mp3` page is the audio-first landing page for
+“TikTok MP3 downloader / sound downloader” searches. It loads the same
+`app.js` with `<body data-audio-first="true">`: when a result has audio, the
+**Download MP3** button becomes the primary action and the MP4 button moves
+to a secondary ghost style (results without an audio track fall back to the
+normal video-first layout). `/tiktok` and the hub keep video as the primary
+action while still showing the MP3 button as a secondary option.
 
 ### Pinterest
 
@@ -510,6 +609,13 @@ silent video, yt-dlp runs as the final fallback. Private or login-gated posts
 are never bypassed.
 
 ### Instagram
+
+Instagram photo posts are always audio-checked: still-image posts can carry
+a music track (gallery-dl exposes it as a separate audio file when
+`extractor.instagram.audio=merged` is enabled; the yt-dlp payload may expose
+an audio format/URL). When audio exists, the post is presented as a **video**
+— the image(s) looped over the track via ffmpeg — never as a silent picture;
+plain photos without audio stay photos. This check runs whichever racer wins.
 
 Instagram is resolved by **racing two resolvers**: the **OmniDL backend**
 (gallery-dl with the Instagram cookies, then yt-dlp — gallery-dl delegates
@@ -617,11 +723,16 @@ Open `https://your-domain/ui`. Sign-in is two steps:
    (5 per 15 minutes per IP). Change all three values in production.
 
 The panel edits the same settings the environment variables control — Boxland
-keys/bases/limits, Threads API, Vimeo and Dailymotion credentials, gallery-dl
-and OmniDL toggles, binary paths (yt-dlp/ffmpeg), cookie file locations,
-all timeouts/limits, site identity (origin, AdSense, verification, contact
-email), `ads.txt` content, IP blocklist and admin allow-list, cookie uploads,
-admin credentials, and cache clearing. Changes are saved to
+keys/bases/limits, Cobalt toggle + endpoint chips (add/remove any number of
+https instances) + API key + attempt timeout/TikTok tunnel attempts, tikwm
+toggle + API URL + timeout, yt-dlp and parallel-racing switches, a per-platform
+provider checkbox matrix (stop any provider or parallel racing for any
+platform), Threads
+API, Vimeo and Dailymotion credentials, gallery-dl and OmniDL toggles, binary
+paths (yt-dlp/ffmpeg), cookie file locations, all timeouts/limits, site
+identity (origin, AdSense, verification, contact email), `ads.txt` content, IP
+blocklist and admin allow-list, cookie uploads, admin credentials, and cache
+clearing. Changes are saved to
 `admin-settings.json`, applied **immediately** (no restart), and override the
 environment values on later boots. API keys/tokens are shown masked; leave a
 masked field blank to keep the current value, and clear a timeout field to
@@ -933,7 +1044,10 @@ For a systemd install, run `node /opt/fastmediadl/server.js` with
 tiktok-downloader/
 ├── server.js              # HTTP server, Boxland/Threads/Pinterest adapters, yt-dlp, media proxy
 ├── public/
-│   ├── index.html         # TikTok UI
+│   ├── index.html         # Homepage hub (all 8 platforms, auto-detected)
+│   ├── tiktok.html        # TikTok UI (/tiktok)
+│   ├── tiktok-mp3.html    # TikTok MP3 UI (/tiktok-mp3, audio-first)
+│   ├── 404.html           # Branded not-found page
 │   ├── pinterest.html     # Pinterest UI
 │   ├── facebook.html      # Facebook UI
 │   ├── threads.html       # Threads UI
@@ -954,7 +1068,7 @@ tiktok-downloader/
 │   ├── vk.css             # VK theme overrides
 │   ├── vimeo.css          # Vimeo theme overrides
 │   ├── dailymotion.css    # Dailymotion theme overrides
-│   ├── app.js             # TikTok UI logic
+│   ├── app.js             # Hub, TikTok and TikTok MP3 UI logic (platform auto-detect)
 │   ├── pinterest.js       # Pinterest UI logic
 │   ├── facebook.js        # Facebook UI logic
 │   ├── threads.js         # Threads UI logic
@@ -963,8 +1077,8 @@ tiktok-downloader/
 │   ├── site.js            # Footer year and cookie choices
 │   ├── consent.js         # Consent Mode defaults (loaded with AdSense)
 │   ├── og-image.png       # 1200×630 social preview
-│   ├── logo-512.png       # 512×512 Organization logo
-│   ├── favicon.svg
+│   ├── logo-512.png       # 512×512 brand icon (also Organization logo)
+│   ├── favicon-48.png / favicon-192.png / apple-touch-icon.png / favicon.ico
 │   └── site.webmanifest
 ├── test/server.test.js    # URL, adapter mapping, proxy and HTTP tests
 ├── install-vps.sh         # one-click Ubuntu/Debian installer

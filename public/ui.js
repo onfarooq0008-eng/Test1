@@ -28,7 +28,12 @@ async function api(path, options = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const error = new Error(data.error || `Request failed (${res.status})`);
+    const message =
+      (typeof data.error === 'string' && data.error) ||
+      (data.error && data.error.message) ||
+      data.message ||
+      `Request failed (${res.status})`;
+    const error = new Error(message);
     error.status = res.status;
     throw error;
   }
@@ -242,6 +247,215 @@ function setChecked(id, value) {
   $(id).checked = value === true || value === 'true';
 }
 
+/* ---------------- Cobalt endpoint chips ---------------- */
+
+let cobaltEndpoints = [];
+
+function normalizeCobaltEndpointForUi(value) {
+  const raw = String(value || '').trim().replace(/\/+$/, '');
+  if (!raw) return null;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  if (url.search || url.hash) return null;
+  const host = url.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home') ||
+    /^127\.|^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^169\.254\.|^0\.|^\[?::1\]?$/.test(host)
+  ) {
+    return null;
+  }
+  return raw;
+}
+
+function renderCobaltEndpoints() {
+  const wrap = $('cobaltEndpointChips');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  if (!cobaltEndpoints.length) {
+    const empty = document.createElement('span');
+    empty.className = 'chip-empty';
+    empty.textContent =
+      'No Cobalt endpoints listed — Save restores the public defaults (or untick Cobalt enabled to turn it off).';
+    wrap.appendChild(empty);
+    return;
+  }
+  cobaltEndpoints.forEach((endpoint, index) => {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    const label = document.createElement('span');
+    label.textContent = endpoint;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.title = `Remove ${endpoint}`;
+    remove.setAttribute('aria-label', `Remove ${endpoint}`);
+    remove.addEventListener('click', () => {
+      cobaltEndpoints.splice(index, 1);
+      renderCobaltEndpoints();
+    });
+    chip.append(label, remove);
+    wrap.appendChild(chip);
+  });
+}
+
+function addCobaltEndpoint() {
+  const input = $('cobaltEndpointInput');
+  if (!input) return;
+  const endpoint = normalizeCobaltEndpointForUi(input.value);
+  if (!endpoint) {
+    notice('Enter a valid https Cobalt API URL (public host, no credentials).', true);
+    return;
+  }
+  if (cobaltEndpoints.includes(endpoint)) {
+    notice('That Cobalt endpoint is already in the list.', true);
+    return;
+  }
+  cobaltEndpoints.push(endpoint);
+  input.value = '';
+  renderCobaltEndpoints();
+  notice('Cobalt endpoint added. Press Save to apply.');
+}
+
+/* ---------------- Per-platform provider matrix ---------------- */
+
+function renderProviderMatrix(providers, access, platformParallel) {
+  const wrap = $('providerMatrix');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  const platforms = Object.keys(providers || {});
+  if (!platforms.length) {
+    wrap.textContent = 'No provider data available.';
+    return;
+  }
+  const providerSet = [];
+  for (const platform of platforms) {
+    for (const provider of providers[platform] || []) {
+      if (!providerSet.includes(provider)) providerSet.push(provider);
+    }
+  }
+  const table = document.createElement('table');
+  table.className = 'provider-table';
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  const platformHead = document.createElement('th');
+  platformHead.scope = 'col';
+  platformHead.textContent = 'Platform';
+  headRow.appendChild(platformHead);
+  const parallelHead = document.createElement('th');
+  parallelHead.scope = 'col';
+  parallelHead.textContent = 'Parallel';
+  parallelHead.title = 'Uncheck to run this platform’s providers one at a time';
+  headRow.appendChild(parallelHead);
+  for (const provider of providerSet) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = provider;
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+  const tbody = document.createElement('tbody');
+  for (const platform of platforms) {
+    const row = document.createElement('tr');
+    const platformCell = document.createElement('th');
+    platformCell.scope = 'row';
+    platformCell.textContent = platform;
+    row.appendChild(platformCell);
+    const parallelCell = document.createElement('td');
+    const parallelOn = platformParallel
+      ? platformParallel[platform] !== false
+      : true;
+    parallelCell.classList.toggle('off', !parallelOn);
+    const parallelLabel = document.createElement('label');
+    parallelLabel.className = 'provider-check';
+    const parallelBox = document.createElement('input');
+    parallelBox.type = 'checkbox';
+    parallelBox.dataset.platform = platform;
+    parallelBox.dataset.parallel = '1';
+    parallelBox.checked = parallelOn;
+    parallelBox.setAttribute('aria-label', `Parallel racing for ${platform}`);
+    parallelBox.addEventListener('change', () => {
+      parallelCell.classList.toggle('off', !parallelBox.checked);
+    });
+    parallelLabel.appendChild(parallelBox);
+    parallelCell.appendChild(parallelLabel);
+    row.appendChild(parallelCell);
+    for (const provider of providerSet) {
+      const cell = document.createElement('td');
+      if ((providers[platform] || []).includes(provider)) {
+        const allowed =
+          access && access[platform] ? access[platform][provider] !== false : true;
+        cell.classList.toggle('off', !allowed);
+        const label = document.createElement('label');
+        label.className = 'provider-check';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.dataset.platform = platform;
+        box.dataset.provider = provider;
+        box.checked = allowed;
+        box.setAttribute('aria-label', `${provider} for ${platform}`);
+        box.addEventListener('change', () => {
+          cell.classList.toggle('off', !box.checked);
+        });
+        label.appendChild(box);
+        cell.appendChild(label);
+      } else {
+        cell.className = 'na';
+        cell.textContent = '—';
+      }
+      row.appendChild(cell);
+    }
+    tbody.appendChild(row);
+  }
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+}
+
+function collectPlatformParallel() {
+  const parallel = {};
+  document
+    .querySelectorAll('#providerMatrix input[data-platform][data-parallel]')
+    .forEach((box) => {
+      parallel[box.dataset.platform] = box.checked;
+    });
+  return parallel;
+}
+
+function collectProviderAccess() {
+  const access = {};
+  document
+    .querySelectorAll('#providerMatrix input[data-platform][data-provider]')
+    .forEach((box) => {
+      const platform = box.dataset.platform;
+      const provider = box.dataset.provider;
+      if (!access[platform]) access[platform] = {};
+      access[platform][provider] = box.checked;
+    });
+  return access;
+}
+
+if ($('cobaltEndpointAdd')) {
+  $('cobaltEndpointAdd').addEventListener('click', addCobaltEndpoint);
+}
+if ($('cobaltEndpointInput')) {
+  $('cobaltEndpointInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      addCobaltEndpoint();
+    }
+  });
+}
+
 function fillSettings(view) {
   const plain = view.plain || {};
   const secrets = view.secrets || {};
@@ -259,6 +473,20 @@ function fillSettings(view) {
       ? `Configured (${secrets[key].hint}) — leave blank to keep`
       : 'Not configured — leave blank to keep unset';
   }
+  cobaltEndpoints = [
+    ...new Set(
+      String(plain.COBALT_API_URLS || '')
+        .split(/[\s,;]+/)
+        .map((value) => normalizeCobaltEndpointForUi(value))
+        .filter(Boolean)
+    ),
+  ];
+  renderCobaltEndpoints();
+  renderProviderMatrix(
+    view.providers || {},
+    plain.PROVIDER_ACCESS || {},
+    plain.PLATFORM_PARALLEL || {}
+  );
   $('f_adsTxt').value = view.adsTxt || '';
   blockedIps = [...(view.blockedIps || [])];
   allowIps = [...(view.adminAllowIps || [])];
@@ -342,7 +570,12 @@ async function uploadCookies(platform, inputId) {
     );
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const error = new Error(data.error || `Upload failed (${res.status})`);
+      const message =
+        (typeof data.error === 'string' && data.error) ||
+        (data.error && data.error.message) ||
+        data.message ||
+        `Upload failed (${res.status})`;
+      const error = new Error(message);
       error.status = res.status;
       throw error;
     }
@@ -379,7 +612,10 @@ $('settingsForm').addEventListener('submit', async (event) => {
   status.textContent = 'Saving…';
   const settings = {};
   const plainKeys = [
-    'BOXLAND_API_BASE_URLS', 'BOXLAND_DAILY_LIMIT_PER_KEY', 'THREADS_API_URL',
+    'BOXLAND_API_BASE_URLS', 'BOXLAND_DAILY_LIMIT_PER_KEY',
+    'COBALT_TIMEOUT_MS', 'TIKWM_API_URL',
+    'TIKWM_TIMEOUT_MS', 'TIKTOK_TUNNEL_ATTEMPTS',
+    'THREADS_API_URL',
     'VIMEO_CLIENT_ID', 'DAILYMOTION_CLIENT_ID', 'GALLERY_DL_PATH',
     'PUBLIC_ORIGIN', 'ADSENSE_CLIENT', 'GOOGLE_SITE_VERIFICATION', 'CONTACT_EMAIL',
     'YT_DLP_PATH', 'FFMPEG_PATH', 'INSTAGRAM_COOKIES', 'THREADS_COOKIES',
@@ -396,11 +632,14 @@ $('settingsForm').addEventListener('submit', async (event) => {
     const input = $(`f_${key}`);
     if (input) settings[key] = input.value;
   }
-  for (const key of ['BOXLAND_ENABLED', 'THREADS_API_ENABLED', 'OMNIDL_ENABLED', 'GALLERY_DL_ENABLED', 'COOKIES_AUTO_UPDATE', 'BTCH_API_ENABLED']) {
+  for (const key of ['BOXLAND_ENABLED', 'COBALT_ENABLED', 'TIKWM_ENABLED', 'PARALLEL_RACING_ENABLED', 'YT_DLP_ENABLED', 'THREADS_API_ENABLED', 'OMNIDL_ENABLED', 'GALLERY_DL_ENABLED', 'COOKIES_AUTO_UPDATE', 'BTCH_API_ENABLED']) {
     settings[key] = $(`f_${key}`).checked;
   }
+  settings.COBALT_API_URLS = cobaltEndpoints.join('\n');
+  settings.PROVIDER_ACCESS = collectProviderAccess();
+  settings.PLATFORM_PARALLEL = collectPlatformParallel();
   const secretKeys = [
-    'BOXLAND_API_KEYS', 'VIMEO_ACCESS_TOKEN', 'VIMEO_CLIENT_SECRET',
+    'BOXLAND_API_KEYS', 'COBALT_API_KEY', 'VIMEO_ACCESS_TOKEN', 'VIMEO_CLIENT_SECRET',
     'VIMEO_CLIENT_BASIC', 'DAILYMOTION_ACCESS_TOKEN', 'DAILYMOTION_CLIENT_SECRET',
     'ADMIN_PIN', 'ADMIN_PASSWORD',
   ];

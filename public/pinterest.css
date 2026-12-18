@@ -1,12 +1,12 @@
-/* Pinterest-specific styles */
+/* Pinterest-specific styles — Pinterest red on the shared light layout. */
 :root {
   --pinterest-red: #e60023;
-  --pinterest-pink: #ff5a7d;
-  --grad-pinterest: linear-gradient(115deg, #e60023 0%, #ff5a7d 45%, #ff8a9e 100%);
+  --pinterest-pink: #c2255c;
+  --grad-pinterest: linear-gradient(115deg, #e60023 0%, #c2255c 48%, #9d174d 100%);
 }
 
 .bg-glow--pink {
-  background: #ff5a7d;
+  background: #fb7185;
   top: -220px;
   right: -220px;
   animation-delay: -9s;
@@ -28,16 +28,17 @@
 
 .badge .dot {
   background: var(--pinterest-red);
-  box-shadow: 0 0 12px var(--pinterest-red);
+  box-shadow: 0 0 0 4px rgba(230, 0, 35, 0.16);
 }
 
 .cta {
-  background: linear-gradient(135deg, var(--pinterest-red) 0%, var(--pinterest-pink) 100%);
-  box-shadow: 0 12px 34px rgba(230, 0, 35, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  background: linear-gradient(135deg, var(--pinterest-red) 0%, #b8173d 100%);
+  color: #fff;
+  box-shadow: 0 10px 24px rgba(230, 0, 35, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .cta:hover:not(:disabled) {
-  box-shadow: 0 16px 42px rgba(230, 0, 35, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  box-shadow: 0 14px 30px rgba(230, 0, 35, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .cta.loading .spinner {
@@ -45,28 +46,30 @@
 }
 
 .feature-icon {
-  border-color: rgba(230, 0, 35, 0.16);
-  background: linear-gradient(135deg, rgba(230, 0, 35, 0.12), rgba(255, 90, 125, 0.09));
+  border-color: rgba(230, 0, 35, 0.18);
+  background: linear-gradient(135deg, rgba(230, 0, 35, 0.1), rgba(194, 37, 92, 0.08));
   color: var(--pinterest-red);
 }
 
 .step-num {
-  border-color: rgba(255, 255, 255, 0.12);
-  background: linear-gradient(135deg, rgba(230, 0, 35, 0.14), rgba(255, 90, 125, 0.14));
+  border-color: rgba(230, 0, 35, 0.18);
+  background: linear-gradient(135deg, rgba(230, 0, 35, 0.1), rgba(194, 37, 92, 0.08));
+  color: var(--pinterest-red);
 }
 
 .btn.primary {
-  background: linear-gradient(135deg, var(--pinterest-red), var(--pinterest-pink));
-  box-shadow: 0 12px 32px rgba(230, 0, 35, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  background: linear-gradient(135deg, var(--pinterest-red), #b8173d);
+  color: #fff;
+  box-shadow: 0 10px 24px rgba(230, 0, 35, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .btn.primary:hover {
-  box-shadow: 0 16px 40px rgba(230, 0, 35, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  box-shadow: 0 14px 30px rgba(230, 0, 35, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .badge.small {
-  border-color: rgba(230, 0, 35, 0.24);
-  background: rgba(230, 0, 35, 0.07);
+  border-color: rgba(230, 0, 35, 0.26);
+  background: rgba(230, 0, 35, 0.06);
   color: var(--pinterest-red);
 }
 
@@ -84,18 +87,18 @@
 }
 
 .search:focus-within {
-  border-color: rgba(230, 0, 35, 0.4);
-  box-shadow: 0 0 0 4px rgba(230, 0, 35, 0.07), 0 26px 70px rgba(0, 0, 0, 0.5);
+  border-color: rgba(230, 0, 35, 0.42);
+  box-shadow: 0 0 0 4px rgba(230, 0, 35, 0.1), 0 18px 44px rgba(11, 27, 51, 0.1);
 }
 
 .alert {
   border-color: rgba(230, 0, 35, 0.28);
-  background: rgba(230, 0, 35, 0.08);
-  color: #ffb4c2;
+  background: #fff1f2;
+  color: #9f1239;
 }
 
 :focus-visible {
-  outline: 2px solid rgba(230, 0, 35, 0.65);
+  outline: 2px solid rgba(230, 0, 35, 0.72);
   outline-offset: 2px;
 }
 

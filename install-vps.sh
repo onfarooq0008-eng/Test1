@@ -305,6 +305,8 @@ rsync -a --delete \
   --exclude 'install-vps.sh' \
   --exclude 'start.cmd' \
   --exclude '.env' \
+  --exclude 'admin-settings.json' \
+  --exclude 'admin-settings.json.tmp-*' \
   --exclude 'cookies' \
   --exclude '*.zip' \
   --exclude '*.log' \
@@ -333,6 +335,10 @@ for cookie_file in instagram-cookies.txt threads-cookies.txt; do
 done
 if [[ -d "${APP_DIR}/cookies" ]]; then
   chmod 600 "${APP_DIR}"/cookies/*/*.txt 2>/dev/null || true
+fi
+# Panel-saved settings hold API keys and admin credentials; keep them owner-only.
+if [[ -f "${APP_DIR}/admin-settings.json" ]]; then
+  chmod 600 "${APP_DIR}/admin-settings.json"
 fi
 
 # ---------------------------------------------------------------------------
@@ -571,11 +577,15 @@ Next steps:
      config file:
        sudo nano /etc/fastmediadl/fastmediadl.env   # ADMIN_PIN / ADMIN_USERNAME / ADMIN_PASSWORD
        sudo systemctl restart fastmediadl
-     From the panel you can update API keys, ads.txt, IP block/allow lists
-     and the other settings without editing files.
+     From the panel you can update API keys, Cobalt endpoints (multiple
+     public/self-hosted instances), tikwm, Boxland, ads.txt, IP block/allow
+     lists and the other settings without editing files.
   4. Submit https://your-domain/sitemap.xml in Google Search Console.
   5. Check /robots.txt, /ads.txt and /sitemap.xml in a browser.
-  6. Instagram and Threads use the OmniDL backend first (gallery-dl, then
+  6. Every platform races Cobalt (multiple public instances by default, plus
+     any self-hosted endpoints you add in the admin panel) alongside its
+     existing resolvers; TikTok also races tikwm. First usable result wins.
+     Instagram and Threads use the OmniDL backend first (gallery-dl, then
      yt-dlp, with instagram-cookies.txt / threads-cookies.txt). If OmniDL
      fails, Instagram falls through to Boxland (set BOXLAND_API_KEYS in the
      config file, up to 3 keys per account; add more keys and every request
@@ -583,7 +593,8 @@ Next steps:
      yt-dlp. TikTok and Facebook use Boxland first, then yt-dlp. Pinterest
      uses the OmniDL gallery-dl backend first, then the built-in page
      scraper, then Boxland, then yt-dlp. Vimeo and Dailymotion use their own
-     APIs first, then yt-dlp. VK uses yt-dlp only. Videos that come back
+     APIs first, then yt-dlp. VK uses its player-page scraper and yt-dlp.
+     Videos that come back
      without audio are merged with their audio track through ffmpeg
      automatically. On a cloud VPS, TikTok/Instagram may still block the
      server IP. If they do, export cookies from a logged-in browser (a full

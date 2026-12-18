@@ -1,23 +1,23 @@
-/* Dailymotion-specific styles — blue with a yellow highlight. */
+/* Dailymotion-specific styles — blue with an amber highlight on the shared light layout. */
 :root {
-  --dm-accent: #ffd84d;
+  --dm-accent: #b45309;
   --dm-blue: #0b6cff;
-  --grad-dm: linear-gradient(115deg, #fff3b8 0%, #ffd84d 38%, #4c9bff 100%);
+  --grad-dm: linear-gradient(115deg, #0b6cff 0%, #0b4bd0 45%, #b45309 100%);
 }
 
 .bg-glow--dm {
   background: #0b6cff;
   top: -230px;
   left: -180px;
-  opacity: 0.22;
+  opacity: 0.13;
   animation-delay: -5s;
 }
 
 .bg-glow--dm-soft {
-  background: #ffd84d;
+  background: #fbbf24;
   top: -250px;
   right: -220px;
-  opacity: 0.1;
+  opacity: 0.22;
   animation-delay: -11s;
 }
 
@@ -30,20 +30,20 @@
 }
 
 .badge .dot {
-  background: var(--dm-accent);
-  box-shadow: 0 0 12px var(--dm-accent);
+  background: #d97706;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.25);
 }
 
 .cta {
   background: linear-gradient(135deg, #ffe27a 0%, #ffd84d 42%, #4c9bff 100%);
   color: #081020;
-  box-shadow: 0 12px 34px rgba(255, 216, 77, 0.24), 0 4px 22px rgba(11, 108, 255, 0.28),
+  box-shadow: 0 10px 24px rgba(11, 108, 255, 0.18), 0 4px 16px rgba(255, 216, 77, 0.3),
     inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
 .cta:hover:not(:disabled) {
-  filter: brightness(1.05);
-  box-shadow: 0 16px 42px rgba(255, 216, 77, 0.3), 0 5px 28px rgba(11, 108, 255, 0.36),
+  filter: brightness(1.04);
+  box-shadow: 0 14px 30px rgba(11, 108, 255, 0.24), 0 5px 20px rgba(255, 216, 77, 0.36),
     inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
@@ -53,30 +53,31 @@
 }
 
 .feature-icon {
-  border-color: rgba(255, 216, 77, 0.26);
-  background: linear-gradient(135deg, rgba(255, 216, 77, 0.16), rgba(11, 108, 255, 0.12));
+  border-color: rgba(180, 83, 9, 0.22);
+  background: linear-gradient(135deg, rgba(255, 216, 77, 0.26), rgba(11, 108, 255, 0.08));
   color: var(--dm-accent);
 }
 
 .step-num {
-  border-color: rgba(255, 216, 77, 0.25);
-  background: linear-gradient(135deg, rgba(255, 216, 77, 0.22), rgba(11, 108, 255, 0.14));
+  border-color: rgba(180, 83, 9, 0.2);
+  background: linear-gradient(135deg, rgba(255, 216, 77, 0.28), rgba(11, 108, 255, 0.08));
+  color: var(--dm-accent);
 }
 
 .btn.primary {
   background: linear-gradient(135deg, #ffe27a, #ffd84d 45%, #4c9bff);
   color: #081020;
-  box-shadow: 0 12px 32px rgba(255, 216, 77, 0.22), 0 4px 20px rgba(11, 108, 255, 0.24);
+  box-shadow: 0 10px 24px rgba(11, 108, 255, 0.18), 0 4px 14px rgba(255, 216, 77, 0.28);
 }
 
 .btn.primary:hover {
-  box-shadow: 0 16px 40px rgba(255, 216, 77, 0.3), 0 5px 26px rgba(11, 108, 255, 0.32);
+  box-shadow: 0 14px 30px rgba(11, 108, 255, 0.24), 0 5px 18px rgba(255, 216, 77, 0.34);
 }
 
 .badge.small {
-  border-color: rgba(255, 216, 77, 0.3);
-  background: rgba(255, 216, 77, 0.1);
-  color: #ffe99b;
+  border-color: rgba(180, 83, 9, 0.26);
+  background: rgba(255, 216, 77, 0.2);
+  color: #92400e;
 }
 
 .eyebrow {
@@ -88,16 +89,16 @@
 }
 
 .chip:hover {
-  border-color: rgba(255, 216, 77, 0.38);
-  background: rgba(255, 216, 77, 0.08);
+  border-color: rgba(180, 83, 9, 0.3);
+  background: rgba(255, 216, 77, 0.16);
 }
 
 .search:focus-within {
-  border-color: rgba(255, 216, 77, 0.5);
-  box-shadow: 0 0 0 4px rgba(255, 216, 77, 0.1), 0 26px 70px rgba(0, 0, 0, 0.5);
+  border-color: rgba(11, 108, 255, 0.45);
+  box-shadow: 0 0 0 4px rgba(11, 108, 255, 0.1), 0 18px 44px rgba(11, 27, 51, 0.1);
 }
 
 :focus-visible {
-  outline: 2px solid rgba(255, 216, 77, 0.8);
+  outline: 2px solid rgba(11, 108, 255, 0.72);
   outline-offset: 2px;
 }

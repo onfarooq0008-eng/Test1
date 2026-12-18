@@ -7,13 +7,12 @@
   <meta name="description" content="How FastMediaDL handles link data, local storage, server logs, cookies, and Google AdSense advertising. Read the full privacy policy.">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="author" content="FastMediaDL">
-  <meta name="theme-color" content="#060609">
+  <meta name="theme-color" content="#ffffff">
   <link rel="canonical" href="__SITE_ORIGIN__/privacy">
-  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
-  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
-  <link rel="icon" href="/favicon.ico" sizes="any">
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=3">
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=3">
+  <link rel="icon" href="/favicon.ico?v=3" sizes="any">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3">
   <link rel="manifest" href="/site.webmanifest">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="FastMediaDL">
@@ -24,13 +23,13 @@
   <meta property="og:image" content="__SITE_ORIGIN__/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="FastMediaDL — free TikTok, Pinterest, Facebook, Threads, Instagram, VK, Vimeo and Dailymotion media downloaders">
+  <meta property="og:image:alt" content="FastMediaDL — free TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion media downloaders">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Privacy Policy – FastMediaDL">
   <meta name="twitter:description" content="How FastMediaDL handles link data, local storage, server logs, cookies, and advertising.">
   <meta name="twitter:image" content="__SITE_ORIGIN__/og-image.png">
   <!-- FASTMEDIADL_HEAD -->
-  <link rel="stylesheet" href="/styles.css?v=1.5.0">
+  <link rel="stylesheet" href="/styles.css?v=1.6.0">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -48,17 +47,15 @@
 
   <header class="nav">
     <a class="brand" href="/" aria-label="FastMediaDL home">
-      <span class="brand-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
-      </span>
+      <img class="brand-icon" src="/favicon-192.png?v=3" alt="" width="34" height="34">
       <span>Fast<span class="brand-grad">MediaDL</span></span>
     </a>
     <nav class="nav-links" aria-label="Tools">
-      <a href="/">TikTok</a>
-      <a href="/pinterest">Pinterest</a>
-      <a href="/facebook">Facebook</a>
-      <a href="/threads">Threads</a>
+      <a href="/tiktok">TikTok</a>
       <a href="/instagram">Instagram</a>
+      <a href="/facebook">Facebook</a>
+      <a href="/pinterest">Pinterest</a>
+      <a href="/threads">Threads</a>
       <a href="/vk">VK</a>
       <a href="/vimeo">Vimeo</a>
       <a href="/dailymotion">Dailymotion</a>
@@ -71,14 +68,14 @@
       <h1>Privacy Policy</h1>
       <p class="updated">Effective date: December 11, 2026</p>
 
-      <p>This policy explains what information FastMediaDL processes when you use this website, why we process it, and the choices you have. FastMediaDL is a free tool that resolves public media links from TikTok, Pinterest, Facebook, Threads, Instagram, VK, Vimeo and Dailymotion. You do not need an account to use it.</p>
+      <p>This policy explains what information FastMediaDL processes when you use this website, why we process it, and the choices you have. FastMediaDL is a free tool that resolves public media links from TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion. You do not need an account to use it.</p>
 
       <h2>1. Information you provide</h2>
       <p>When you paste a link, the link is sent to our server so it can fetch the public media metadata needed to show a preview. We do not require your name, email address, or any account details. We do not create a profile of the links you submit and we do not keep a server-side download history.</p>
       <p>If you email us for support, we receive your email address and whatever you include in the message. We use that information only to reply and to fix the issue you reported.</p>
 
       <h2>2. Information stored in your browser</h2>
-      <p>Each downloader keeps a short list of recent links on your own device using <code>localStorage</code>, so you can reuse a link without pasting it again. The keys are <code>fastmediadl:recent</code>, <code>fastmediadl:pinterest:recent</code>, <code>fastmediadl:facebook:recent</code>, <code>fastmediadl:threads:recent</code>, and <code>fastmediadl:instagram:recent</code>. Your cookie choice is stored under <code>fastmediadl:consent</code>.</p>
+      <p>Each downloader keeps a short list of recent links on your own device using <code>localStorage</code>, so you can reuse a link without pasting it again. The keys are <code>fastmediadl:recent</code> (homepage and TikTok), <code>fastmediadl:instagram:recent</code>, <code>fastmediadl:facebook:recent</code>, <code>fastmediadl:pinterest:recent</code>, <code>fastmediadl:threads:recent</code>, <code>fastmediadl:vk:recent</code>, <code>fastmediadl:vimeo:recent</code>, and <code>fastmediadl:dailymotion:recent</code>. Your cookie choice is stored under <code>fastmediadl:consent</code>.</p>
       <p>This data never leaves your browser through our application, and you can remove it at any time by clearing site data in your browser settings. The “Cookie settings” link in the footer lets you change your advertising choice.</p>
 
       <h2>3. Technical data and rate limiting</h2>
@@ -86,7 +83,7 @@
       <p>We may also write error messages to the server console to diagnose failures. Error messages are not used for advertising or profiling.</p>
 
       <h2>4. Media requests and third-party platforms</h2>
-      <p>To preview or download media, our server requests files from the platform's content delivery network, such as TikTok, Pinterest, Facebook/Meta, Threads, Instagram, VK, Vimeo or Dailymotion. Those requests necessarily reveal our server's IP address to the platform. When you open a platform link yourself, the platform's own privacy policy applies.</p>
+      <p>To preview or download media, our server requests files from the platform's content delivery network, such as TikTok, Instagram, Facebook/Meta, Pinterest, Threads, VK, Vimeo or Dailymotion. Those requests necessarily reveal our server's IP address to the platform. When you open a platform link yourself, the platform's own privacy policy applies.</p>
       <p>Media URLs can contain temporary signatures. We relay them so your browser can play or save the file, but we do not store the media itself.</p>
 
       <h2>5. Cookies and advertising</h2>
@@ -124,21 +121,19 @@
     <div class="footer-inner">
       <div class="footer-brand">
         <a class="brand brand--small" href="/" aria-label="FastMediaDL home">
-          <span class="brand-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
-          </span>
+          <img class="brand-icon" src="/favicon-192.png?v=3" alt="" width="34" height="34">
           <span>Fast<span class="brand-grad">MediaDL</span></span>
         </a>
-        <p>Free, no-login downloaders for TikTok, Pinterest, Facebook, Threads, Instagram, VK, Vimeo and Dailymotion. For personal, offline use only. FastMediaDL is not affiliated with any platform.</p>
+        <p>Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion. For personal, offline use only. FastMediaDL is not affiliated with any platform.</p>
       </div>
       <nav class="footer-links" aria-label="Footer">
         <div>
           <span class="footer-heading">Tools</span>
-          <a href="/">TikTok downloader</a>
-          <a href="/pinterest">Pinterest downloader</a>
-          <a href="/facebook">Facebook downloader</a>
-          <a href="/threads">Threads downloader</a>
+          <a href="/tiktok">TikTok downloader</a>
           <a href="/instagram">Instagram downloader</a>
+          <a href="/facebook">Facebook downloader</a>
+          <a href="/pinterest">Pinterest downloader</a>
+          <a href="/threads">Threads downloader</a>
           <a href="/vk">VK downloader</a>
           <a href="/vimeo">Vimeo downloader</a>
           <a href="/dailymotion">Dailymotion downloader</a>
@@ -160,6 +155,6 @@
   </footer>
 
   <!-- FASTMEDIADL_COOKIE_BANNER -->
-  <script src="/site.js?v=1.5.0" defer></script>
+  <script src="/site.js?v=1.6.0" defer></script>
 </body>
 </html>

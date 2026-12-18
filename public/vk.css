@@ -1,15 +1,15 @@
-/* VK-specific styles — VK's blue gradient on the shared dark layout. */
+/* VK-specific styles — VK blue on the shared light layout. */
 :root {
-  --vk-accent: #6ea8ff;
-  --vk-accent-2: #0077ff;
-  --grad-vk: linear-gradient(115deg, #dbe8ff 0%, #6ea8ff 45%, #0077ff 100%);
+  --vk-accent: #0064d9;
+  --vk-accent-2: #0047b3;
+  --grad-vk: linear-gradient(115deg, #0077ff 0%, #0064d9 50%, #0047b3 100%);
 }
 
 .bg-glow--vk {
-  background: #0077ff;
+  background: #0b6cff;
   top: -230px;
   left: -180px;
-  opacity: 0.24;
+  opacity: 0.13;
   animation-delay: -3s;
 }
 
@@ -30,19 +30,19 @@
 }
 
 .badge .dot {
-  background: var(--vk-accent);
-  box-shadow: 0 0 12px var(--vk-accent);
+  background: var(--vk-accent-2);
+  box-shadow: 0 0 0 4px rgba(0, 119, 255, 0.16);
 }
 
 .cta {
-  background: linear-gradient(135deg, #5e9bff 0%, #0077ff 100%);
+  background: linear-gradient(135deg, #0077ff 0%, #005ad6 100%);
   color: #fff;
-  box-shadow: 0 12px 34px rgba(0, 119, 255, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: 0 10px 24px rgba(0, 119, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .cta:hover:not(:disabled) {
   filter: brightness(1.06);
-  box-shadow: 0 16px 42px rgba(0, 119, 255, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: 0 14px 30px rgba(0, 119, 255, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .cta.loading .spinner {
@@ -51,30 +51,31 @@
 }
 
 .feature-icon {
-  border-color: rgba(110, 168, 255, 0.28);
-  background: linear-gradient(135deg, rgba(0, 119, 255, 0.2), rgba(110, 168, 255, 0.08));
+  border-color: rgba(0, 119, 255, 0.18);
+  background: linear-gradient(135deg, rgba(0, 119, 255, 0.1), rgba(110, 168, 255, 0.08));
   color: var(--vk-accent);
 }
 
 .step-num {
-  border-color: rgba(110, 168, 255, 0.26);
-  background: linear-gradient(135deg, rgba(0, 119, 255, 0.28), rgba(110, 168, 255, 0.1));
+  border-color: rgba(0, 119, 255, 0.18);
+  background: linear-gradient(135deg, rgba(0, 119, 255, 0.1), rgba(110, 168, 255, 0.08));
+  color: var(--vk-accent);
 }
 
 .btn.primary {
-  background: linear-gradient(135deg, #5e9bff, #0077ff);
+  background: linear-gradient(135deg, #0077ff, #005ad6);
   color: #fff;
-  box-shadow: 0 12px 32px rgba(0, 119, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  box-shadow: 0 10px 24px rgba(0, 119, 255, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .btn.primary:hover {
-  box-shadow: 0 16px 40px rgba(0, 119, 255, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  box-shadow: 0 14px 30px rgba(0, 119, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .badge.small {
-  border-color: rgba(110, 168, 255, 0.32);
-  background: rgba(0, 119, 255, 0.12);
-  color: #bcd7ff;
+  border-color: rgba(0, 119, 255, 0.24);
+  background: rgba(0, 119, 255, 0.07);
+  color: var(--vk-accent);
 }
 
 .eyebrow {
@@ -86,16 +87,16 @@
 }
 
 .chip:hover {
-  border-color: rgba(110, 168, 255, 0.4);
-  background: rgba(0, 119, 255, 0.1);
+  border-color: rgba(0, 119, 255, 0.3);
+  background: rgba(0, 119, 255, 0.06);
 }
 
 .search:focus-within {
-  border-color: rgba(110, 168, 255, 0.55);
-  box-shadow: 0 0 0 4px rgba(0, 119, 255, 0.13), 0 26px 70px rgba(0, 0, 0, 0.5);
+  border-color: rgba(0, 119, 255, 0.45);
+  box-shadow: 0 0 0 4px rgba(0, 119, 255, 0.1), 0 18px 44px rgba(11, 27, 51, 0.1);
 }
 
 :focus-visible {
-  outline: 2px solid rgba(110, 168, 255, 0.8);
+  outline: 2px solid rgba(0, 119, 255, 0.72);
   outline-offset: 2px;
 }
