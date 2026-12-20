@@ -175,9 +175,10 @@ ok "Node.js $(node -v) available"
 # yt-dlp + gallery-dl resolvers (+ ffmpeg for audio)
 # ---------------------------------------------------------------------------
 # yt-dlp resolves VK and is the final fallback for Instagram, TikTok,
-# Pinterest, Facebook, Vimeo, Dailymotion and Threads. gallery-dl is the OmniDL
-# backend for Pinterest and Instagram (with the platform cookies). Vimeo and
-# Dailymotion use their own APIs first. ffmpeg (installed above) muxes
+# Pinterest, Facebook, Vimeo, Dailymotion, Threads, X and RedNote. gallery-dl
+# is the OmniDL backend for Pinterest and Instagram (with the platform
+# cookies). Vimeo and Dailymotion use their own APIs first; X uses fxtwitter
+# first and RedNote uses DotPlays first. ffmpeg (installed above) muxes
 # video-only + audio-only streams so saved videos have sound. Install the
 # self-contained official yt-dlp binary (no Python needed) for the machine's
 # architecture. Re-running refreshes these binaries too.
@@ -199,7 +200,7 @@ if [[ -n "${YT_DLP_ASSET}" ]]; then
     ok "$("${YT_DLP_BIN}" --version 2>/dev/null || echo 'yt-dlp') installed"
   else
     rm -f "${YT_DLP_BIN}.download"
-    warn "Could not download yt-dlp. VK/Vimeo/Dailymotion will not resolve until yt-dlp is installed; the Boxland platforms and Threads fall back to it too."
+    warn "Could not download yt-dlp. VK and the yt-dlp fallbacks for Vimeo, Dailymotion, Threads, X and RedNote are unavailable until it is installed; the primary resolvers still work."
   fi
 else
   warn "No official yt-dlp binary for $(uname -m). Install yt-dlp manually or set YT_DLP_PATH."
@@ -578,13 +579,18 @@ Next steps:
        sudo nano /etc/fastmediadl/fastmediadl.env   # ADMIN_PIN / ADMIN_USERNAME / ADMIN_PASSWORD
        sudo systemctl restart fastmediadl
      From the panel you can update API keys, Cobalt endpoints (multiple
-     public/self-hosted instances), tikwm, Boxland, ads.txt, IP block/allow
-     lists and the other settings without editing files.
+     public/self-hosted instances), tikwm, DotPlays (base URL, cookie,
+     User-Agent, timeout), Boxland, ads.txt, IP block/allow lists and the
+     other settings without editing files.
   4. Submit https://your-domain/sitemap.xml in Google Search Console.
   5. Check /robots.txt, /ads.txt and /sitemap.xml in a browser.
   6. Every platform races Cobalt (multiple public instances by default, plus
      any self-hosted endpoints you add in the admin panel) alongside its
-     existing resolvers; TikTok also races tikwm. First usable result wins.
+     existing resolvers; TikTok also races tikwm, and TikTok, Instagram,
+     Facebook, Pinterest and Threads also race DotPlays (embedded, no extra
+     service). X resolves through fxtwitter first, then DotPlays/cobalt/yt-dlp;
+     RedNote resolves through DotPlays first, then cobalt/yt-dlp. First usable
+     result wins.
      Instagram and Threads use the OmniDL backend first (gallery-dl, then
      yt-dlp, with instagram-cookies.txt / threads-cookies.txt). If OmniDL
      fails, Instagram falls through to Boxland (set BOXLAND_API_KEYS in the

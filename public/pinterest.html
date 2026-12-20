@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pinterest Video Downloader – Free HD Videos &amp; Images | FastMediaDL</title>
-  <meta name="description" content="Download Pinterest videos and images in high quality — HD videos and original-size photos, no watermark or login. Paste a pin link (pinterest.com or pin.it) to save it free online on any device.">
+  <title>Pinterest Video Downloader – Free HD Videos | FastMediaDL</title>
+  <meta name="description" content="Download Pinterest videos and images in high quality — HD videos and original-size photos, no watermark or login. Paste a pin link to save free online.">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
   <meta name="author" content="FastMediaDL">
   <meta name="theme-color" content="#ffffff">
@@ -17,20 +17,20 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="FastMediaDL">
   <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="Pinterest Video Downloader – Free HD Videos &amp; Images | FastMediaDL">
+  <meta property="og:title" content="Pinterest Video Downloader – Free HD Videos | FastMediaDL">
   <meta property="og:description" content="Download Pinterest videos and images in high quality — HD videos and original-size photos, no watermark or login. Save any public pin free online.">
   <meta property="og:url" content="__SITE_ORIGIN__/pinterest">
   <meta property="og:image" content="__SITE_ORIGIN__/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="FastMediaDL — free TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion media downloaders">
+  <meta property="og:image:alt" content="FastMediaDL — free TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote media downloaders">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Pinterest Video Downloader – Free HD Videos &amp; Images | FastMediaDL">
+  <meta name="twitter:title" content="Pinterest Video Downloader – Free HD Videos | FastMediaDL">
   <meta name="twitter:description" content="Download Pinterest videos and images in high quality — HD videos and original-size photos, no watermark or login. Save any public pin free online.">
   <meta name="twitter:image" content="__SITE_ORIGIN__/og-image.png">
   <!-- FASTMEDIADL_HEAD -->
-  <link rel="stylesheet" href="/styles.css?v=1.6.1">
-  <link rel="stylesheet" href="/pinterest.css?v=1.6.1">
+  <link rel="stylesheet" href="/styles.css?v=1.6.7">
+  <link rel="stylesheet" href="/pinterest.css?v=1.6.7">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -46,76 +46,92 @@
   }
   </script>
   <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "FAQPage",
-    "mainEntity": [
-      {
-        "@type": "Question",
-        "name": "Is the media really watermark-free?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Yes. Pinterest serves the original media file directly. FastMediaDL fetches that clean file instead of any watermarked preview."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "Do I need an account or an app?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "No. Everything happens in your browser — no login, no extension, no software to install. Just paste a link."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "Why do some links fail?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Private, deleted, or age-restricted pins can't be fetched. Some pins may also require login to view. Double-check that the pin opens normally in a browser."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "Where do the files go?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "To your browser's default Downloads folder. On phones, check the Files app or your gallery after saving."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "Can I download carousel pins?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Pinterest pins are tried through several independent resolvers at the same time (gallery extraction, a public API and a media service); the first usable result wins. If those fail, our server reads the public pin page directly for its image or video files, and a final extractor runs as the last fallback. Video pins and any images the resolvers expose can be downloaded individually. Pins that no resolver can read return a clear error instead of a guessed link."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "How do I download a Pinterest video or image?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Open the pin, tap Share → Copy link, paste it above and press Download. Video pins are saved as MP4; image and carousel pins show each image as a tile you can save in its original quality."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "What quality are Pinterest videos and images?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "FastMediaDL saves the highest-quality video or image the pin exposes — up to HD or 4K when Pinterest provides it — with no watermark added."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "Is this legal?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Downloading is meant for personal, offline use. Content belongs to their creators, so don't re-upload or monetize someone else's work without permission, and respect Pinterest's terms of service."
-        }
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Is the media really watermark-free?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Pinterest serves the original media file directly. FastMediaDL fetches that clean file instead of any watermarked preview."
       }
-    ]
-  }
+    },
+    {
+      "@type": "Question",
+      "name": "Do I need an account or an app?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Everything happens in your browser — no login, no extension, no software to install. Just paste a link."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why do some links fail?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Private, deleted, or age-restricted pins can't be fetched. Some pins may also require login to view. Double-check that the pin opens normally in a browser."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Where do the files go?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "To your browser's default Downloads folder. On phones, check the Files app or your gallery after saving."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I download carousel pins?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Pinterest pins are tried through several independent resolvers at the same time (gallery extraction, a public API and a media service); the first usable result wins. If those fail, our server reads the public pin page directly for its image or video files, and a final extractor runs as the last fallback. Video pins and any images the resolvers expose can be downloaded individually. Pins that no resolver can read return a clear error instead of a guessed link."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do I download a Pinterest video or image?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Open the pin, tap Share → Copy link, paste it above and press Download. Video pins are saved as MP4; image and carousel pins show each image as a tile you can save in its original quality."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What quality are Pinterest videos and images?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "FastMediaDL saves the highest-quality video or image the pin exposes — up to HD or 4K when Pinterest provides it — with no watermark added."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is this Pinterest video downloader free to use?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. FastMediaDL is a free online Pinterest downloader with no account, subscription or app install. It is supported by ads and needs no Pinterest login for public pins."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I download Pinterest videos and images on my phone?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Open FastMediaDL in Safari or Chrome on iPhone or Android, paste a public pin link from pinterest.com or pin.it and tap Download. The MP4 or images go to your Files app or gallery."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is this legal?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Downloading is meant for personal, offline use. Content belongs to their creators, so don't re-upload or monetize someone else's work without permission, and respect Pinterest's terms of service."
+      }
+    }
+  ]
+}
   </script>
 </head>
 <body>
@@ -128,14 +144,27 @@
       <span>Fast<span class="brand-grad">MediaDL</span></span>
     </a>
     <nav class="nav-links" aria-label="Tools and sections">
-      <a href="/tiktok">TikTok</a>
-      <a href="/instagram">Instagram</a>
-      <a href="/facebook">Facebook</a>
-      <a href="/pinterest" aria-current="page">Pinterest</a>
-      <a href="/threads">Threads</a>
-      <a href="/vk">VK</a>
-      <a href="/vimeo">Vimeo</a>
-      <a href="/dailymotion">Dailymotion</a>
+      <details class="nav-drop">
+        <summary class="nav-drop-toggle" aria-controls="nav-tools-panel">
+          <span>Tools</span>
+          <svg class="nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <div class="nav-drop-panel" id="nav-tools-panel">
+          <p class="nav-drop-title">Download from</p>
+          <div class="nav-drop-grid">
+            <a href="/tiktok">TikTok</a>
+            <a href="/instagram">Instagram</a>
+            <a href="/facebook">Facebook</a>
+            <a href="/pinterest" aria-current="page">Pinterest</a>
+            <a href="/threads">Threads</a>
+            <a href="/vk">VK</a>
+            <a href="/vimeo">Vimeo</a>
+            <a href="/dailymotion">Dailymotion</a>
+            <a href="/x">X</a>
+            <a href="/rednote">RedNote</a>
+          </div>
+        </div>
+      </details>
       <a class="nav-section" href="#how">How it works</a>
       <a class="nav-section" href="#faq">FAQ</a>
     </nav>
@@ -281,7 +310,7 @@
     <section class="how" id="how">
       <div class="section-head">
         <span class="eyebrow">Three steps</span>
-        <h2>From link to download in seconds</h2>
+        <h2>From Pinterest link to download in seconds</h2>
       </div>
       <ol class="steps">
         <li>
@@ -335,6 +364,14 @@
         <summary>What quality are Pinterest videos and images?</summary>
         <p>FastMediaDL saves the highest-quality video or image the pin exposes — up to HD or 4K when Pinterest provides it — with no watermark added.</p>
       </details>
+      <details>
+        <summary>Is this Pinterest video downloader free to use?</summary>
+        <p>Yes. FastMediaDL is a free online Pinterest downloader with no account, subscription or app install. It is supported by ads and needs no Pinterest login for public pins.</p>
+      </details>
+      <details>
+        <summary>Can I download Pinterest videos and images on my phone?</summary>
+        <p>Yes. Open FastMediaDL in Safari or Chrome on iPhone or Android, paste a public pin link from pinterest.com or pin.it and tap Download. The MP4 or images go to your Files app or gallery.</p>
+      </details>
 <details>
         <summary>Is this legal?</summary>
         <p>Downloading is meant for personal, offline use. Content belongs to their creators, so don't re-upload or monetize someone else's work without permission, and respect Pinterest's terms of service.</p>
@@ -345,7 +382,7 @@
         <span class="eyebrow">Free Pinterest downloader</span>
         <h2>Save Pinterest videos and images in original quality</h2>
       </div>
-      <p>FastMediaDL is a free online Pinterest video and image downloader. Paste a public pin link from pinterest.com, pin.it or a regional Pinterest domain to save video pins as MP4 or image pins and carousels in their original quality — no watermark added and no Pinterest login needed. Works on iPhone, Android, Windows and Mac. For other platforms, try the <a href="/tiktok">TikTok downloader</a>, <a href="/instagram">Instagram downloader</a>, <a href="/facebook">Facebook video downloader</a>, <a href="/threads">Threads downloader</a>, <a href="/vk">VK video downloader</a>, <a href="/vimeo">Vimeo downloader</a> or <a href="/dailymotion">Dailymotion downloader</a>.</p>
+      <p>FastMediaDL is a free online Pinterest video and image downloader. Paste a public pin link from pinterest.com, pin.it or a regional Pinterest domain to save video pins as MP4 or image pins and carousels in their original quality — no watermark added and no Pinterest login needed. Works on iPhone, Android, Windows and Mac. For other platforms, try the <a href="/tiktok">TikTok downloader</a>, <a href="/instagram">Instagram downloader</a>, <a href="/facebook">Facebook video downloader</a>, <a href="/threads">Threads downloader</a>, <a href="/vk">VK video downloader</a>, <a href="/vimeo">Vimeo downloader</a>, <a href="/dailymotion">Dailymotion downloader</a>, <a href="/x">X downloader</a> or <a href="/rednote">RedNote downloader</a>.</p>
     </section>  </main>
 
   <footer class="footer">
@@ -355,7 +392,7 @@
           <img class="brand-icon" src="/favicon-192.png?v=3" alt="" width="34" height="34">
           <span>Fast<span class="brand-grad">MediaDL</span></span>
         </a>
-        <p>Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion. For personal, offline use only. FastMediaDL is not affiliated with any platform.</p>
+        <p>Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote. For personal, offline use only. FastMediaDL is not affiliated with any platform.</p>
       </div>
       <nav class="footer-links" aria-label="Footer">
         <div>
@@ -368,6 +405,8 @@
           <a href="/vk">VK downloader</a>
           <a href="/vimeo">Vimeo downloader</a>
           <a href="/dailymotion">Dailymotion downloader</a>
+          <a href="/x">X downloader</a>
+          <a href="/rednote">RedNote downloader</a>
         </div>
         <div>
           <span class="footer-heading">Site</span>
@@ -388,7 +427,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <!-- FASTMEDIADL_COOKIE_BANNER -->
 
-  <script src="/site.js?v=1.6.1" defer></script>
-  <script src="/pinterest.js?v=1.6.1" defer></script>
+  <script src="/site.js?v=1.6.7" defer></script>
+  <script src="/pinterest.js?v=1.6.7" defer></script>
 </body>
 </html>

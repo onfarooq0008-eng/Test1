@@ -39,8 +39,12 @@ function formatCount(value) {
 function formatDuration(seconds) {
   const total = Math.round(Number(seconds) || 0);
   if (total <= 0) return '';
-  const minutes = Math.floor(total / 60);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
   const rest = total % 60;
+  if (hours) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+  }
   return `${minutes}:${String(rest).padStart(2, '0')}`;
 }
 
@@ -119,9 +123,8 @@ function readRecent() {
 
 function clearRecent() {
   try {
-    localStorage.removeItem(config.recentKey);
-    const legacyKey = String(config.recentKey || '').replace('fastmediadl:', 'tokgrab:');
-    if (legacyKey) localStorage.removeItem(legacyKey);
+    localStorage.removeItem(RECENT_KEY);
+    localStorage.removeItem(LEGACY_RECENT_KEY);
   } catch {
     /* storage may be unavailable */
   }
@@ -333,9 +336,12 @@ function render(data) {
 
   const dateText = formatDate(data.createdAt);
   const durationText = formatDuration(data.duration);
-  $('#resDate').textContent = dateText;
-  $('#resDuration').textContent = durationText;
-  $('#resDate').parentElement.hidden = !dateText && !durationText;
+  const resDate = $('#resDate');
+  const resDuration = $('#resDuration');
+  resDate.textContent = dateText;
+  resDuration.textContent = durationText;
+  resDate.hidden = !dateText;
+  resDuration.hidden = !durationText;
 
   const type = data.video
     ? 'Video'

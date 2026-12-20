@@ -2,7 +2,7 @@
   "name": "fastmediadl",
   "version": "2.0.0",
   "private": true,
-  "description": "FastMediaDL — fast, free, no-login downloader for TikTok, Pinterest, Facebook, Threads, Instagram, VK, Vimeo and Dailymotion. Zero-dependency Node.js web app.",
+  "description": "FastMediaDL — fast, free, no-login downloader for TikTok, Pinterest, Facebook, Threads, Instagram, VK, Vimeo, Dailymotion, X and RedNote. Zero-dependency Node.js web app.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

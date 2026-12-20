@@ -26,10 +26,12 @@ const PLATFORM_LABELS = {
   vk: 'VK',
   vimeo: 'Vimeo',
   dailymotion: 'Dailymotion',
+  x: 'X',
+  rednote: 'RedNote',
 };
 
 const SUPPORTED_LINK_MESSAGE =
-  'That link isn\'t supported. Paste a TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo or Dailymotion link.';
+  'That link isn\'t supported. Paste a TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X or RedNote link.';
 
 const RECENT_KEY = 'fastmediadl:recent';
 const LEGACY_RECENT_KEY = RECENT_KEY.replace('fastmediadl:', 'tokgrab:');
@@ -56,8 +58,12 @@ function formatCount(value) {
 function formatDuration(seconds) {
   const total = Math.round(Number(seconds) || 0);
   if (total <= 0) return '';
-  const minutes = Math.floor(total / 60);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
   const rest = total % 60;
+  if (hours) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+  }
   return `${minutes}:${String(rest).padStart(2, '0')}`;
 }
 
@@ -464,6 +470,8 @@ function detectHomepagePlatform(value) {
   if (is('vk.com') || is('vkvideo.ru') || is('vk.me')) return 'vk';
   if (is('vimeo.com')) return 'vimeo';
   if (is('dailymotion.com') || host === 'dai.ly') return 'dailymotion';
+  if (is('x.com') || is('twitter.com') || host === 't.co') return 'x';
+  if (is('xiaohongshu.com') || is('rednote.com') || is('xhslink.com') || is('xhslink.cn')) return 'rednote';
   if (/^pinterest\./.test(host) || /\.pinterest\./.test(host) || host === 'pin.it' || host.endsWith('.pin.it')) return 'pinterest';
   return 'unknown';
 }
@@ -495,6 +503,8 @@ function describePastedLink(value) {
   if (platform === 'vk') return 'VK video detected';
   if (platform === 'vimeo') return 'Vimeo video detected';
   if (platform === 'dailymotion') return 'Dailymotion video detected';
+  if (platform === 'x') return 'X post detected';
+  if (platform === 'rednote') return 'RedNote note detected';
   return '';
 }
 

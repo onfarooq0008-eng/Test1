@@ -52,6 +52,14 @@ services:
       TIKWM_API_URL: "${TIKWM_API_URL:-https://www.tikwm.com/api/}"
       TIKWM_TIMEOUT_MS: "${TIKWM_TIMEOUT_MS:-8000}"
       TIKTOK_TUNNEL_ATTEMPTS: "${TIKTOK_TUNNEL_ATTEMPTS:-3}"
+      # DotPlays (embedded dotplays.com extractor; merged from dotplays-api)
+      # races on TikTok, Instagram, Facebook, Pinterest and Threads. Editable
+      # live in /ui.
+      DOTPLAYS_ENABLED: "${DOTPLAYS_ENABLED:-1}"
+      DOTPLAYS_BASE_URL: "${DOTPLAYS_BASE_URL:-https://www.dotplays.com}"
+      DOTPLAYS_COOKIE: "${DOTPLAYS_COOKIE:-}"
+      DOTPLAYS_USER_AGENT: "${DOTPLAYS_USER_AGENT:-}"
+      DOTPLAYS_TIMEOUT_MS: "${DOTPLAYS_TIMEOUT_MS:-45000}"
       # Set PARALLEL_RACING_ENABLED=0 to run providers one at a time; the
       # per-platform provider matrix lives in /ui (optional JSON override).
       PARALLEL_RACING_ENABLED: "${PARALLEL_RACING_ENABLED:-1}"

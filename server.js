@@ -640,6 +640,7 @@ const NUMBER_SETTINGS = {
   BOXLAND_DAILY_LIMIT_PER_KEY: [1, 100000],
   COBALT_TIMEOUT_MS: [2000, 30000],
   TIKWM_TIMEOUT_MS: [2000, 30000],
+  DOTPLAYS_TIMEOUT_MS: [5000, 90000],
   TIKTOK_TUNNEL_ATTEMPTS: [1, 5],
   MEDIA_TIMEOUT_MS: [5000, 3600000],
   RESOLVE_CACHE_TTL_MS: [0, 600000],
@@ -777,6 +778,20 @@ function applyAdminSettings() {
     'TIKTOK_TUNNEL_ATTEMPTS',
     TIKTOK_TUNNEL_ATTEMPTS
   );
+  DOTPLAYS_ENABLED = settingEnabled('DOTPLAYS_ENABLED');
+  DOTPLAYS_BASE_URL =
+    normalizeDotplaysBaseUrl(adminSetting('DOTPLAYS_BASE_URL')) ||
+    DOTPLAYS_DEFAULT_BASE_URL;
+  DOTPLAYS_COOKIE = String(adminSetting('DOTPLAYS_COOKIE') || '').trim();
+  DOTPLAYS_USER_AGENT =
+    String(adminSetting('DOTPLAYS_USER_AGENT') || '').trim() ||
+    DOTPLAYS_DEFAULT_USER_AGENT;
+  DOTPLAYS_TIMEOUT_MS = boundedSettingNumber(
+    'DOTPLAYS_TIMEOUT_MS',
+    DOTPLAYS_TIMEOUT_MS
+  );
+  DOTPLAYS_CONFIGURED = DOTPLAYS_ENABLED && Boolean(DOTPLAYS_BASE_URL);
+  resetDotplaysState();
   PARALLEL_RACING_ENABLED = settingEnabled('PARALLEL_RACING_ENABLED');
   YT_DLP_ENABLED = settingEnabled('YT_DLP_ENABLED');
   PROVIDER_ACCESS = normalizeProviderAccess(adminSetting('PROVIDER_ACCESS'));
@@ -957,6 +972,11 @@ const MEDIA_SUFFIXES = [
   // Dailymotion CDN and yt-dlp progressive URLs
   'dmcdn.net',
   'dailymotion.com',
+  // X (Twitter) media CDNs: video.twimg.com / pbs.twimg.com
+  'twimg.com',
+  // RedNote (Xiaohongshu) media CDNs
+  'xhscdn.com',
+  'rednotecdn.com',
 ];
 
 const MEDIA_TYPE_PREFIXES = ['video/', 'audio/', 'image/'];
@@ -1101,57 +1121,187 @@ function canonicalRedirectLocation({ method, pathname, search, host, publicOrigi
 const SEO_PAGES = {
   '/': {
     keywords:
-      'free social media downloader, all in one social media downloader, social media video downloader, online video downloader, photo downloader, video downloader without watermark, tiktok downloader, instagram downloader, facebook downloader, pinterest downloader, threads downloader, vk downloader, vimeo downloader, dailymotion downloader',
+      'free social media video downloader, social media video downloader, free social media downloader, all in one social media downloader, all social media downloader, social media downloader online, free online video downloader, online video downloader, video downloader without watermark, video downloader no watermark, photo downloader, download social media videos, tiktok video downloader, instagram video downloader, facebook video downloader, pinterest video downloader, threads video downloader, vk video downloader, vimeo video downloader, dailymotion video downloader, twitter video downloader, rednote video downloader, xiaohongshu downloader',
     breadcrumb: null,
+    howTo: {
+      name: 'How to download videos and photos from social media',
+      description:
+        'Save public videos, photos and audio from TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X or RedNote with FastMediaDL.',
+      steps: [
+        ['Copy the link', 'In the app, tap Share then Copy link. Any public video or photo post works.'],
+        ['Paste it above', 'Drop the link in the box — the platform is detected automatically and a preview appears.'],
+        ['Save it', 'Hit download and the file lands in your Downloads folder — no account, no app, no extra steps.'],
+      ],
+    },
   },
   '/tiktok': {
     keywords:
-      'tiktok downloader, tiktok video downloader, download tiktok video without watermark, tiktok downloader no watermark hd, tiktok downloader free online, tiktok mp4 download, tiktok audio download, tiktok mp3 download, tiktok sound downloader, save tiktok video, tiktok photo downloader',
+      'tiktok video downloader, tiktok downloader, tiktok downloader without watermark, download tiktok video without watermark, tiktok video downloader no watermark, tiktok downloader free online, tiktok downloader hd, tiktok video download, tiktok mp4 download, tiktok downloader online, save tiktok video, tiktok video saver, tik tok downloader, download tiktok videos, tiktok audio download, tiktok mp3 download, tiktok sound downloader, tiktok photo downloader',
     breadcrumb: 'TikTok Downloader',
+    howTo: {
+      name: 'How to download TikTok videos without a watermark',
+      description:
+        'Save a public TikTok video as a clean HD MP4 with FastMediaDL — no login, no app, no watermark.',
+      steps: [
+        ['Copy the link', 'In TikTok, tap Share then Copy link. Any public video or photo post works.'],
+        ['Paste it above', 'Drop the link in the box. We’ll find the clean stream and show you a preview.'],
+        ['Save it', 'Hit download and the MP4 lands in your Downloads folder — no logo, no extra steps.'],
+      ],
+    },
   },
   '/tiktok-mp3': {
     keywords:
-      'tiktok mp3 downloader, tiktok to mp3, tiktok mp3 download, tiktok sound downloader, tiktok audio download, tiktok mp3 download without watermark, convert tiktok to mp3, tiktok music download, tiktok mp3 converter online',
+      'tiktok mp3 downloader, tiktok to mp3, tiktok to mp3 converter, convert tiktok to mp3, convert tiktok video to mp3, tiktok mp3 download, tiktok mp3 converter, tiktok mp3 downloader online, tiktok sound downloader, tiktok audio download, download tiktok mp3, tiktok music download, save tiktok audio, tiktok mp3 download without watermark, tik tok mp3 downloader',
     breadcrumb: 'TikTok MP3 Downloader',
+    howTo: {
+      name: 'How to convert TikTok videos to MP3',
+      description:
+        'Convert a public TikTok video to a real MP3 file with FastMediaDL — free, no login, no app.',
+      steps: [
+        ['Copy the TikTok link', 'In TikTok, tap Share then Copy link on any public video.'],
+        ['Paste it above', 'FastMediaDL fetches the video and its audio stream, then shows a preview with a Download MP3 button.'],
+        ['Tap Download MP3', 'The MP3 is converted on the server and lands in your Downloads folder. You can still save the full MP4 video too.'],
+      ],
+    },
   },
   '/pinterest': {
     keywords:
-      'pinterest video downloader, pinterest video downloader hd, pinterest image downloader, pinterest photo downloader, high quality pinterest image downloader, pinterest pin downloader, download pinterest video online, save pinterest video, pinterest mp4 download',
+      'pinterest downloader, pinterest video downloader, pinterest video downloader hd, pinterest downloader online, pinterest downloader free, pinterest video downloader online, pinterest image downloader, pinterest photo downloader, high quality pinterest image downloader, pinterest pin downloader, pinterest carousel downloader, download pinterest video, save pinterest video, pinterest mp4 download',
     breadcrumb: 'Pinterest Downloader',
+    howTo: {
+      name: 'How to download Pinterest videos and images',
+      description:
+        'Save public Pinterest video pins and images in their original quality with FastMediaDL — no login needed.',
+      steps: [
+        ['Copy the link', 'In Pinterest, tap Share then Copy link. Any public pin works.'],
+        ['Paste it above', "Drop the link in the box. We'll find the media and show you a preview."],
+        ['Save it', "Hit download and the file lands in your Downloads folder — no logo, no extra steps."],
+      ],
+    },
   },
   '/facebook': {
     keywords:
-      'facebook video downloader, facebook video downloader without watermark, facebook reels downloader, facebook reels downloader without watermark, facebook video downloader online hd, download facebook video, fb video download, save facebook reel, fb.watch downloader',
+      'facebook video downloader, facebook video downloader online, facebook video downloader online without watermark, facebook video downloader free, facebook video downloader hd, facebook reels downloader, facebook reels downloader without watermark, download facebook reel, download facebook video, fb video downloader, fb.watch downloader, save facebook video, facebook video download, facebook mp4 download',
     breadcrumb: 'Facebook Downloader',
+    howTo: {
+      name: 'How to download Facebook videos and reels',
+      description:
+        'Save public Facebook videos and Reels as MP4 with FastMediaDL — no login, no watermark added.',
+      steps: [
+        ['Copy the link', 'In Facebook, tap Share then Copy link. Any public video or reel works.'],
+        ['Paste it above', "Drop the link in the box. We'll find the MP4 and show you a preview."],
+        ['Save it', "Hit download and the file lands in your Downloads folder — no login, no extra steps."],
+      ],
+    },
   },
   '/threads': {
     keywords:
-      'threads video downloader, threads video downloader without watermark, threads video downloader online, threads photo downloader, threads video download, threads carousel download, save threads video, threads post downloader',
+      'threads downloader, threads video downloader, threads video downloader without watermark, threads video downloader online, threads video download, threads photo downloader, threads image downloader, threads carousel download, download threads video, save threads video, threads post downloader',
     breadcrumb: 'Threads Downloader',
+    howTo: {
+      name: 'How to download Threads videos and photos',
+      description:
+        'Save public Threads videos, photos and carousels with FastMediaDL — no login or cookies needed.',
+      steps: [
+        ['Copy the link', 'In Threads, tap Share then Copy link. Any public video, photo or carousel works.'],
+        ['Paste it above', "Drop the link in the box. We'll find the media and show you a preview."],
+        ['Save it', "Hit download and the file lands in your Downloads folder — no login, no extra steps."],
+      ],
+    },
   },
   '/instagram': {
     keywords:
-      'instagram downloader, instagram video downloader, instagram video downloader without watermark, instagram reels downloader, instagram reels downloader without watermark, instagram photo downloader, instagram photo downloader full resolution, instagram carousel download, save instagram reel, download instagram video online',
+      'instagram downloader, instagram video downloader, instagram video downloader without watermark, instagram downloader without watermark, instagram reels downloader, instagram reels video downloader, instagram reels downloader without watermark, download instagram reels, instagram photo downloader, instagram photo downloader full resolution, instagram image downloader, instagram carousel download, save instagram video, download instagram video online, instagram downloader online, ig downloader',
     breadcrumb: 'Instagram Downloader',
+    howTo: {
+      name: 'How to download Instagram reels, videos and photos',
+      description:
+        'Save public Instagram reels, videos, photos and carousels with FastMediaDL — no login or cookies needed.',
+      steps: [
+        ['Copy the link', 'In Instagram, tap Share then Copy link. Any public post, reel or carousel works.'],
+        ['Paste it above', "Drop the link in the box. We'll find the media and show you a preview."],
+        ['Save it', "Hit download and the file lands in your Downloads folder — no cookies, no extra steps."],
+      ],
+    },
   },
   '/vk': {
     keywords:
-      'vk video downloader, vk video downloader online, vk video downloader hd, vk video downloader mp4, download vk video, save vk video, vkvideo downloader, vk clip downloader, vk video download free',
+      'vk video downloader, vk downloader, vk video downloader online, vk video downloader hd, vk video downloader free, vk video downloader mp4, vkvideo downloader, download vk video, save vk video, vk clip downloader, vk video download, vk video download free',
     breadcrumb: 'VK Video Downloader',
+    howTo: {
+      name: 'How to download VK videos in MP4',
+      description:
+        'Save public VK and VK Video links in the best available MP4 quality with FastMediaDL — no login needed.',
+      steps: [
+        ['Copy the link', 'Open the VK video and tap Share then Copy link. Make sure the video is public.'],
+        ['Paste it above', "Drop the link in the box. We'll read the public page and show you a preview."],
+        ['Save it', "Hit download and the MP4 lands in your Downloads folder — no login, no extra steps."],
+      ],
+    },
   },
   '/vimeo': {
     keywords:
-      'vimeo video downloader, vimeo video downloader online, vimeo video downloader free, vimeo video download hd, vimeo mp4 download, player.vimeo.com downloader, save vimeo video, vimeo 4k downloader',
+      'vimeo video downloader, vimeo downloader, vimeo video downloader online, vimeo video downloader free, vimeo video downloader 4k, vimeo 4k downloader, vimeo video download hd, vimeo mp4 download, vimeo hd downloader, player.vimeo.com downloader, save vimeo video, download vimeo video',
     breadcrumb: 'Vimeo Video Downloader',
+    howTo: {
+      name: 'How to download Vimeo videos in HD or 4K',
+      description:
+        'Save public or unlisted Vimeo videos as MP4, up to 4K when available, with FastMediaDL — no login needed.',
+      steps: [
+        ['Copy the link', 'Open the Vimeo video and use Share to copy its link. For unlisted videos, keep the h= part.'],
+        ['Paste it above', "Drop the link in the box. We'll read the video metadata and show a preview."],
+        ['Save it', "Hit download and the MP4 lands in your Downloads folder — no login, no extra steps."],
+      ],
+    },
   },
   '/dailymotion': {
     keywords:
-      'dailymotion video downloader, dailymotion downloader online, dailymotion video downloader hd, dailymotion downloader mp4, dailymotion downloader free, download dailymotion video, save dailymotion video, dai.ly downloader',
+      'dailymotion video downloader, dailymotion downloader, dailymotion downloader online, dailymotion video downloader hd, dailymotion downloader mp4, dailymotion downloader free, dailymotion video download, download dailymotion video, save dailymotion video, dai.ly downloader',
     breadcrumb: 'Dailymotion Video Downloader',
+    howTo: {
+      name: 'How to download Dailymotion videos in HD',
+      description:
+        'Save public Dailymotion videos as MP4 with audio using FastMediaDL — no login needed.',
+      steps: [
+        ['Copy the link', 'Open the Dailymotion video and use Share to copy its link. Make sure the video is public.'],
+        ['Paste it above', "Drop the link in the box. We'll read the public metadata and prepare the stream."],
+        ['Save it', "Hit download and the assembled MP4 streams to your Downloads folder — audio included."],
+      ],
+    },
+  },
+  '/x': {
+    keywords:
+      'x video downloader, twitter video downloader, x video downloader online, x video downloader hd, twitter video downloader hd, twitter video downloader online, twitter video downloader free, twitter video download, x photo downloader, twitter gif downloader, x gif downloader, download x video, download twitter video, save twitter video, x mp4 download',
+    breadcrumb: 'X Video Downloader',
+    howTo: {
+      name: 'How to download X (Twitter) videos, GIFs and photos',
+      description:
+        'Save public X (Twitter) videos, GIFs and photos with FastMediaDL — no login or cookies needed.',
+      steps: [
+        ['Copy the link', 'Open the X post and use Share → Copy link, or copy the URL from the address bar.'],
+        ['Paste it above', "Drop the link in the box. We'll read the public post metadata and prepare the media."],
+        ['Save it', 'Hit download to save the MP4, or tap any tile in a photo gallery to save that image.'],
+      ],
+    },
+  },
+  '/rednote': {
+    keywords:
+      'rednote downloader, xiaohongshu downloader, rednote video downloader, xiaohongshu video downloader, rednote photo downloader, xiaohongshu image downloader, rednote gallery downloader, rednote video download, xiaohongshu downloader online, rednote downloader online, xhslink downloader, rednote mp4 download, save rednote video, download rednote video',
+    breadcrumb: 'RedNote Downloader',
+    howTo: {
+      name: 'How to download RedNote (Xiaohongshu) videos and photos',
+      description:
+        'Save public RedNote (Xiaohongshu) videos, MP3 audio and photo galleries with FastMediaDL — no login needed.',
+      steps: [
+        ['Copy the link', 'Open the RedNote note and tap Share → Copy link, or copy the page URL from a browser.'],
+        ['Paste it above', "Drop the note or xhslink link in the box. Share links are expanded automatically."],
+        ['Save it', 'Hit download to save the MP4, the MP3, or tap any photo tile to save that image.'],
+      ],
+    },
   },
   '/about': {
     keywords:
-      'fastmediadl, about fastmediadl, no login media downloader, free social media downloader',
+      'fastmediadl, about fastmediadl, no login media downloader, free social media downloader, free social media video downloader',
     breadcrumb: 'About',
   },
   '/contact': {
@@ -1217,7 +1367,7 @@ function buildHeadExtras(req, requestUrl) {
     `<link rel="sitemap" type="application/xml" href="${escapeHtml(origin + '/sitemap.xml')}">`,
     '<meta property="og:image:type" content="image/png">',
     `<meta property="og:image:secure_url" content="${escapeHtml(origin + '/og-image.png')}">`,
-    '<meta name="twitter:image:alt" content="FastMediaDL — free downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion">',
+    '<meta name="twitter:image:alt" content="FastMediaDL — free downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote">',
     '<link rel="apple-touch-icon" sizes="512x512" href="/logo-512.png?v=3">',
     '<link rel="icon" type="image/png" sizes="512x512" href="/logo-512.png?v=3">',
     jsonLdScript({
@@ -1230,7 +1380,7 @@ function buildHeadExtras(req, requestUrl) {
       url: `${origin}/`,
       logo: `${origin}/logo-512.png`,
       description:
-        'Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion media.',
+        'Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote media.',
       email: CONTACT_EMAIL,
       contactPoint: {
         '@type': 'ContactPoint',
@@ -1251,7 +1401,7 @@ function buildHeadExtras(req, requestUrl) {
         alternateName: 'Fast Media DL',
         url: `${origin}/`,
         description:
-          'Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo and Dailymotion media.',
+          'Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote media.',
         inLanguage: 'en',
         publisher: { '@id': `${origin}/#organization` },
       })
@@ -1277,6 +1427,57 @@ function buildHeadExtras(req, requestUrl) {
             item: `${origin}${pathname}`,
           },
         ],
+      })
+    );
+  }
+
+  // HowTo markup mirrors the three visible steps on the home and tool pages.
+  if (pathname !== '/404' && page.howTo) {
+    parts.push(
+      jsonLdScript({
+        '@context': 'https://schema.org',
+        '@type': 'HowTo',
+        name: page.howTo.name,
+        description: page.howTo.description,
+        step: page.howTo.steps.map(([name, text], index) => ({
+          '@type': 'HowToStep',
+          position: index + 1,
+          name,
+          text,
+        })),
+        tool: [{ '@type': 'HowToTool', name: 'Web browser' }],
+        publisher: { '@id': `${origin}/#organization` },
+      })
+    );
+  }
+
+  // The homepage lists all ten platform downloaders in canonical order.
+  if (pathname === '/') {
+    const tools = [
+      ['TikTok video downloader', '/tiktok'],
+      ['Instagram downloader', '/instagram'],
+      ['Facebook video downloader', '/facebook'],
+      ['Pinterest video downloader', '/pinterest'],
+      ['Threads video downloader', '/threads'],
+      ['VK video downloader', '/vk'],
+      ['Vimeo video downloader', '/vimeo'],
+      ['Dailymotion video downloader', '/dailymotion'],
+      ['X (Twitter) video downloader', '/x'],
+      ['RedNote (Xiaohongshu) downloader', '/rednote'],
+    ];
+    parts.push(
+      jsonLdScript({
+        '@context': 'https://schema.org',
+        '@type': 'ItemList',
+        name: 'Free social media downloaders on FastMediaDL',
+        numberOfItems: tools.length,
+        itemListOrder: 'https://schema.org/ItemListOrderAscending',
+        itemListElement: tools.map(([name, path], index) => ({
+          '@type': 'ListItem',
+          position: index + 1,
+          name,
+          url: `${origin}${path}`,
+        })),
       })
     );
   }
@@ -1420,6 +1621,8 @@ function buildSitemap(origin) {
     ['/vk', 'weekly', '0.9'],
     ['/vimeo', 'weekly', '0.9'],
     ['/dailymotion', 'weekly', '0.9'],
+    ['/x', 'weekly', '0.9'],
+    ['/rednote', 'weekly', '0.9'],
     ['/about', 'monthly', '0.5'],
     ['/contact', 'yearly', '0.4'],
     ['/privacy', 'yearly', '0.3'],
@@ -1449,11 +1652,13 @@ function buildSitemap(origin) {
     '/vk',
     '/vimeo',
     '/dailymotion',
+    '/x',
+    '/rednote',
   ]);
   const imageTitles = {
-    '/': 'FastMediaDL free social media video and photo downloader',
-    '/tiktok': 'FastMediaDL TikTok video downloader',
-    '/tiktok-mp3': 'FastMediaDL TikTok MP3 downloader',
+    '/': 'FastMediaDL free social media video downloader',
+    '/tiktok': 'FastMediaDL TikTok video downloader – free, no watermark',
+    '/tiktok-mp3': 'FastMediaDL TikTok MP3 downloader – convert TikTok to MP3',
     '/pinterest': 'FastMediaDL Pinterest video and image downloader',
     '/facebook': 'FastMediaDL Facebook video and reel downloader',
     '/threads': 'FastMediaDL Threads video and photo downloader',
@@ -1461,6 +1666,8 @@ function buildSitemap(origin) {
     '/vk': 'FastMediaDL VK video downloader',
     '/vimeo': 'FastMediaDL Vimeo video downloader',
     '/dailymotion': 'FastMediaDL Dailymotion video downloader',
+    '/x': 'FastMediaDL X (Twitter) video and photo downloader',
+    '/rednote': 'FastMediaDL RedNote (Xiaohongshu) video and photo downloader',
   };
   const escapeXml = (value) =>
     String(value)
@@ -1590,6 +1797,10 @@ async function notFound(res, req, pathnameHint) {
     }
   }
   const method = String(req.method || 'GET').toUpperCase();
+  if (pathname === '/api' || pathname.startsWith('/api/')) {
+    sendJson(res, req, 404, { ok: false, error: 'Not found.' });
+    return;
+  }
   const lastSegment = pathname.slice(pathname.lastIndexOf('/') + 1);
   const looksLikePage =
     (method === 'GET' || method === 'HEAD') &&
@@ -1610,7 +1821,7 @@ async function notFound(res, req, pathnameHint) {
       /* fall through to the plain-text response */
     }
   }
-  sendCompressed(res, req, 404, 'text/plain; charset=utf-8', 'Not found');
+  sendCompressed(res, req, 404, 'text/plain; charset=utf-8', 'Not found', 'no-store');
 }
 
 function methodNotAllowed(res, req, allow) {
@@ -1786,6 +1997,7 @@ const COBALT_SERVICE_HOSTS = [
   'pin.it',
   'redd.it',
   'reddit.com',
+  'rednote.com',
   'rutube.ru',
   'snapchat.com',
   'snd.sc',
@@ -1800,6 +2012,7 @@ const COBALT_SERVICE_HOSTS = [
   'vk.ru',
   'vkvideo.ru',
   'x.com',
+  'xhslink.cn',
   'xhslink.com',
   'xiaohongshu.com',
   'youtu.be',
@@ -1838,6 +2051,30 @@ let TIKTOK_TUNNEL_ATTEMPTS = boundedEnvNumber('TIKTOK_TUNNEL_ATTEMPTS', 3, 1, 5)
 const TIKTOK_META_GRACE_MS = 700;
 const TIKTOK_OEMBED_TIMEOUT_MS = 3000;
 
+// --- DotPlays (embedded dotplays.com extractor, raced with other providers) --
+// The standalone dotplays-api project is folded into this server: dotplays
+// exposes POST {base}/api/extract with {"url": "..."} and answers with
+// items/formats whose signed /dl and /thumb links stay valid for about an
+// hour. It works for TikTok, Instagram, Facebook, Pinterest, Threads, X and
+// RedNote (XiaoHongShu); VK, Vimeo and Dailymotion are not supported upstream.
+// Upstream allows 20 extracts per minute, so a 429 benches the provider until
+// retryAfter.
+const DOTPLAYS_DEFAULT_BASE_URL = 'https://www.dotplays.com';
+const DOTPLAYS_DEFAULT_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const DOTPLAYS_PLATFORMS = new Set([
+  'tiktok',
+  'instagram',
+  'facebook',
+  'pinterest',
+  'threads',
+  'x',
+  'rednote',
+]);
+const DOTPLAYS_COOLDOWN_DEFAULT_MS = 30_000;
+const DOTPLAYS_COOLDOWN_MAX_MS = 10 * 60_000;
+let DOTPLAYS_TIMEOUT_MS = boundedEnvNumber('DOTPLAYS_TIMEOUT_MS', 45000, 5000, 90000);
+
 const PLATFORM_MEDIA_REFERERS = {
   tiktok: 'https://www.tiktok.com/',
   instagram: 'https://www.instagram.com/',
@@ -1847,6 +2084,8 @@ const PLATFORM_MEDIA_REFERERS = {
   vk: 'https://vk.com/',
   vimeo: 'https://vimeo.com/',
   dailymotion: 'https://www.dailymotion.com/',
+  x: 'https://x.com/',
+  rednote: 'https://www.xiaohongshu.com/',
 };
 const VIDEO_ONLY_COBALT_PLATFORMS = new Set([
   'tiktok',
@@ -1860,14 +2099,16 @@ const VIDEO_ONLY_COBALT_PLATFORMS = new Set([
 // global provider toggles (COBALT_ENABLED, YT_DLP_ENABLED, ...) still act as
 // master switches on top of this matrix.
 const PLATFORM_PROVIDERS = {
-  tiktok: ['boxland', 'tikwm', 'cobalt', 'ytdlp'],
-  instagram: ['omnidl', 'btch', 'cobalt', 'boxland', 'ytdlp'],
-  facebook: ['omnidl', 'btch', 'cobalt', 'boxland', 'ytdlp'],
-  pinterest: ['omnidl', 'btch', 'cobalt', 'pinterest', 'boxland', 'ytdlp'],
-  threads: ['threads-api', 'omnidl', 'cobalt', 'ytdlp'],
+  tiktok: ['boxland', 'tikwm', 'cobalt', 'dotplays', 'ytdlp'],
+  instagram: ['omnidl', 'btch', 'cobalt', 'dotplays', 'boxland', 'ytdlp'],
+  facebook: ['omnidl', 'btch', 'cobalt', 'dotplays', 'boxland', 'ytdlp'],
+  pinterest: ['omnidl', 'btch', 'cobalt', 'dotplays', 'pinterest', 'boxland', 'ytdlp'],
+  threads: ['threads-api', 'omnidl', 'cobalt', 'dotplays', 'ytdlp'],
   vk: ['vk-scrape', 'cobalt', 'ytdlp'],
   vimeo: ['vimeo-api', 'cobalt', 'ytdlp'],
   dailymotion: ['dailymotion-api', 'dailymotion-official', 'cobalt', 'ytdlp'],
+  x: ['fxtwitter', 'dotplays', 'cobalt', 'ytdlp'],
+  rednote: ['dotplays', 'cobalt', 'ytdlp'],
 };
 
 function defaultProviderAccess() {
@@ -2022,6 +2263,22 @@ function normalizeTikwmApiUrl(rawValue) {
   return raw;
 }
 
+function normalizeDotplaysBaseUrl(rawValue) {
+  const raw = String(rawValue || '').trim().replace(/\/+$/, '');
+  if (!raw) return '';
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return '';
+  }
+  if (url.protocol !== 'https:') return '';
+  if (url.username || url.password) return '';
+  if (url.search || url.hash) return '';
+  if (isPrivateOrLocalHost(url.hostname)) return '';
+  return raw;
+}
+
 function publicCobaltServes(url) {
   let hostname;
   try {
@@ -2077,6 +2334,17 @@ let TIKWM_ENABLED = !envDisabled(process.env.TIKWM_ENABLED);
 let TIKWM_API_URL =
   normalizeTikwmApiUrl(process.env.TIKWM_API_URL) || TIKWM_DEFAULT_API_URL;
 let TIKWM_CONFIGURED = TIKWM_ENABLED && Boolean(TIKWM_API_URL);
+
+let DOTPLAYS_ENABLED = !envDisabled(process.env.DOTPLAYS_ENABLED);
+let DOTPLAYS_BASE_URL =
+  normalizeDotplaysBaseUrl(process.env.DOTPLAYS_BASE_URL) ||
+  DOTPLAYS_DEFAULT_BASE_URL;
+let DOTPLAYS_COOKIE = String(process.env.DOTPLAYS_COOKIE || '').trim();
+let DOTPLAYS_USER_AGENT =
+  String(process.env.DOTPLAYS_USER_AGENT || '').trim() ||
+  DOTPLAYS_DEFAULT_USER_AGENT;
+let DOTPLAYS_CONFIGURED = DOTPLAYS_ENABLED && Boolean(DOTPLAYS_BASE_URL);
+let dotplaysCooldownUntil = 0;
 
 let RESOLVE_CACHE_TTL_MS = boundedEnvNumber('RESOLVE_CACHE_TTL_MS', 120000, 0, 600000);
 const MAX_SHORT_LINK_REDIRECTS = 5;
@@ -2398,6 +2666,54 @@ function detectDailymotionUrl(url, originalUrl) {
   );
 }
 
+function detectXUrl(url, originalUrl) {
+  const host = String(url.hostname || '').toLowerCase();
+  if (host === 't.co' || host.endsWith('.t.co')) {
+    const code = url.pathname.split('/').filter(Boolean)[0] || '';
+    if (!/^[A-Za-z0-9]{3,}$/.test(code)) return null;
+    return socialInfo(
+      'x', 'short_link', originalUrl, `https://t.co/${code}`, code, true
+    );
+  }
+  if (!isXHost(host)) return null;
+  const status = extractXStatus(url.href);
+  if (!status) return null;
+  const canonical = status.username
+    ? `https://x.com/${status.username}/status/${status.id}`
+    : `https://x.com/i/status/${status.id}`;
+  return socialInfo('x', 'post', originalUrl, canonical, status.id, false);
+}
+
+function detectRedNoteUrl(url, originalUrl) {
+  if (!isRedNoteHost(url.hostname)) return null;
+  const host = String(url.hostname || '').toLowerCase();
+  if (isRedNoteShortHost(host)) {
+    const segments = url.pathname.split('/').filter(Boolean);
+    if (!segments.length) return null;
+    let kind = '';
+    let code = '';
+    if (segments.length >= 2 && /^(o|a|m|s)$/i.test(segments[0])) {
+      kind = segments[0].toLowerCase();
+      code = segments[1];
+    } else {
+      code = segments[0];
+    }
+    if (!/^[A-Za-z0-9_-]{3,}$/.test(code)) return null;
+    const canonical = kind
+      ? `https://${host}/${kind}/${code}`
+      : `https://${host}/${code}`;
+    return socialInfo('rednote', 'short_link', originalUrl, canonical, code, true);
+  }
+  const id = extractRedNoteId(url.href);
+  if (!id) return null;
+  const canonical = new URL(`https://www.xiaohongshu.com/explore/${id}`);
+  const token = url.searchParams.get('xsec_token');
+  const source = url.searchParams.get('xsec_source');
+  if (token) canonical.searchParams.set('xsec_token', token);
+  if (source) canonical.searchParams.set('xsec_source', source);
+  return socialInfo('rednote', 'note', originalUrl, canonical.href, id, false);
+}
+
 function normalizeSocialUrl(input, expectedPlatform) {
   const parsed = extractUrlCandidate(input);
   if (!parsed) return null;
@@ -2413,7 +2729,9 @@ function normalizeSocialUrl(input, expectedPlatform) {
     detectThreadsUrl(parsed, originalUrl) ||
     detectVkUrl(parsed, originalUrl) ||
     detectVimeoUrl(parsed, originalUrl) ||
-    detectDailymotionUrl(parsed, originalUrl);
+    detectDailymotionUrl(parsed, originalUrl) ||
+    detectXUrl(parsed, originalUrl) ||
+    detectRedNoteUrl(parsed, originalUrl);
   if (!info) return null;
   if (expectedPlatform && info.platform !== expectedPlatform) return null;
   return info;
@@ -2433,6 +2751,10 @@ function approvedSocialHosts(platform) {
   if (platform === 'vk') return ['vk.com', 'vkvideo.ru', 'vk.me'];
   if (platform === 'vimeo') return ['vimeo.com'];
   if (platform === 'dailymotion') return ['dailymotion.com', 'dai.ly'];
+  if (platform === 'x') return ['x.com', 'twitter.com', 't.co'];
+  if (platform === 'rednote') {
+    return ['xiaohongshu.com', 'rednote.com', 'xhslink.com', 'xhslink.cn'];
+  }
   return [];
 }
 
@@ -2493,6 +2815,18 @@ async function expandSocialShortLink(info, options = {}) {
   // every hop is still re-validated below.
   const isThreads = info.platform === 'threads';
   const expansionCookie = isThreads ? threadsCookieHeader() : '';
+  // RedNote's xhslink.com / xhslink.cn short links answer HEAD with a bare
+  // 404 (no Location header) and only redirect on GET. Their first redirect
+  // already carries the full note id plus xsec_token, so expansion stops at
+  // the first recognised note URL instead of following it on to a /404 page.
+  const isRedNote = info.platform === 'rednote';
+  const finishExpanded = (expanded) => {
+    expanded.originalUrl = info.originalUrl;
+    console.log(
+      `[resolve] expanded ${info.platform} short link -> ${expanded.normalizedUrl} (mediaType=${expanded.mediaType})`
+    );
+    return expanded;
+  };
 
   for (let hop = 0; hop <= MAX_SHORT_LINK_REDIRECTS; hop += 1) {
     assertSafeSocialUrl(current, info.platform);
@@ -2510,12 +2844,12 @@ async function expandSocialShortLink(info, options = {}) {
       // hop would otherwise download a full page (Threads shells are
       // ~260 KB) just to discard it. Fall back to GET when HEAD is refused.
       res = await fetch(current, {
-        method: 'HEAD',
+        method: isRedNote ? 'GET' : 'HEAD',
         redirect: 'manual',
         headers: hopHeaders,
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (res.status === 405 || res.status === 501) {
+      if (!isRedNote && (res.status === 405 || res.status === 501)) {
         await cancelResponseBody(res);
         res = await fetch(current, {
           method: 'GET',
@@ -2552,6 +2886,12 @@ async function expandSocialShortLink(info, options = {}) {
     next.protocol = 'https:';
     next.hash = '';
     assertSafeSocialUrl(next, info.platform);
+    // The redirect target is already a complete, recognised post URL (for
+    // example xhslink -> xiaohongshu.com/explore/<id>?xsec_token=… or t.co ->
+    // x.com/<user>/status/<id>). Return it now: fetching the final page can
+    // land on a login/404 shell that loses the note id or token.
+    const early = normalizeSocialUrl(next.href, info.platform);
+    if (early && !early.needsExpansion) return finishExpanded(early);
     current = next;
   }
 
@@ -2569,11 +2909,7 @@ async function expandSocialShortLink(info, options = {}) {
       needsExpansion: false,
     };
   }
-  expanded.originalUrl = info.originalUrl;
-  console.log(
-    `[resolve] expanded ${info.platform} short link -> ${expanded.normalizedUrl} (mediaType=${expanded.mediaType})`
-  );
-  return expanded;
+  return finishExpanded(expanded);
 }
 
 // Expansion is best-effort at the handler layer: if it fails, the resolvers
@@ -2876,6 +3212,74 @@ function isVimeoCdnHost(hostname) {
 function isDailymotionCdnHost(hostname) {
   return hostIs(hostname, ['dmcdn.net', 'dailymotion.com']);
 }
+
+function isXHost(hostname) {
+  return hostIs(hostname, ['x.com', 'twitter.com', 't.co']);
+}
+
+function isXCdnHost(hostname) {
+  return hostIs(hostname, ['twimg.com']);
+}
+
+function extractXStatus(value) {
+  let url;
+  try {
+    url = new URL(String(value || '').trim());
+  } catch {
+    return null;
+  }
+  if (!isXHost(url.hostname)) return null;
+  const host = String(url.hostname || '').toLowerCase();
+  if (host === 't.co' || host.endsWith('.t.co')) return null;
+  const path = url.pathname;
+  const match =
+    path.match(/^\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{5,})(?:\/|$)/i) ||
+    path.match(/^\/i\/web\/status(?:es)?\/(\d{5,})(?:\/|$)/i) ||
+    path.match(/^\/i\/status(?:es)?\/(\d{5,})(?:\/|$)/i) ||
+    path.match(/^\/status(?:es)?\/(\d{5,})(?:\/|$)/i);
+  if (!match) return null;
+  const id = match[2] || match[1];
+  let username = match.length === 3 && match[1] ? match[1] : '';
+  if (/^(i|web|intent|share|home|search)$/i.test(username)) username = '';
+  return { id, username };
+}
+
+function isRedNoteHost(hostname) {
+  return hostIs(hostname, ['xiaohongshu.com', 'rednote.com', 'xhslink.com', 'xhslink.cn']);
+}
+
+function isRedNoteShortHost(hostname) {
+  return hostIs(hostname, ['xhslink.com', 'xhslink.cn']);
+}
+
+function isRedNoteCdnHost(hostname) {
+  return hostIs(hostname, ['xhscdn.com', 'rednotecdn.com']);
+}
+
+function extractRedNoteId(value) {
+  const text = String(value || '').trim();
+  if (REDNOTE_NOTE_ID_RE.test(text)) return text.toLowerCase();
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (!isRedNoteHost(url.hostname)) return null;
+  const match =
+    url.pathname.match(
+      /\/(?:explore|discovery\/item|notes?|note)\/([0-9a-f]{24})(?:\/|$)/i
+    ) ||
+    url.pathname.match(/\/user\/profile\/[0-9a-f]+\/([0-9a-f]{24})(?:\/|$)/i);
+  if (match) return match[1].toLowerCase();
+  for (const key of ['noteId', 'note_id', 'id']) {
+    const candidate = url.searchParams.get(key) || '';
+    if (REDNOTE_NOTE_ID_RE.test(candidate)) return candidate.toLowerCase();
+  }
+  return null;
+}
+
+const REDNOTE_NOTE_ID_RE = /^[0-9a-f]{24}$/i;
 
 /* ------------------------------------------------------------------ */
 /* Resolver adapters                                                   */
@@ -3893,6 +4297,10 @@ const PLATFORM_ERROR_MESSAGES = {
     'Could not read this Vimeo video. It may be private, deleted, or region-locked.',
   dailymotion:
     'Could not read this Dailymotion video. It may be private, deleted, or region-locked.',
+  x:
+    'Could not read this post. It may be private, deleted, or contain no downloadable video or photo.',
+  rednote:
+    'Could not read this RedNote post. It may be private, deleted, or region-locked.',
 };
 
 /* (resolveYtDlpOnly was removed: VK now races scraping vs yt-dlp, and
@@ -6329,6 +6737,13 @@ async function raceResolvers(label, racers, platform) {
 // once the other side has also finished (with a photo, or nothing).
 async function racePinterestResolvers(info) {
   const racers = [];
+  if (
+    DOTPLAYS_ENABLED &&
+    DOTPLAYS_CONFIGURED &&
+    providerAllowed('pinterest', 'dotplays')
+  ) {
+    racers.push(dotplaysExtraRacer(info));
+  }
   if (OMNIDL_ENABLED && providerAllowed('pinterest', 'omnidl')) {
     racers.push({
       name: 'omnidl',
@@ -6485,6 +6900,18 @@ function mediaRefererForUrl(value) {
     hostname.endsWith('dmcdn.net')
   ) {
     return 'https://www.dailymotion.com/';
+  }
+  if (
+    isXHost(hostname) ||
+    isXCdnHost(hostname)
+  ) {
+    return 'https://x.com/';
+  }
+  if (
+    isRedNoteHost(hostname) ||
+    isRedNoteCdnHost(hostname)
+  ) {
+    return 'https://www.xiaohongshu.com/';
   }
   if (
     hostname === 'vk.com' ||
@@ -8225,6 +8652,490 @@ async function resolveViaCobalt(info, options = {}) {
   return mapped;
 }
 
+/* --- DotPlays embedded extractor ---------------------------------------- */
+// Merged from the dotplays-api project. dotplays.com exposes a plain
+// POST {base}/api/extract {"url": "<post url>"} endpoint (no CSRF token or
+// auth) that answers with:
+//   { success: true, platform, expiresAt, metadata: { title, author, duration },
+//     items: [{ type, thumbnail, duration,
+//               formats: [{ type, ext, label, size, url, silent, merged }] }] }
+// Format URLs are relative signed links (/dl?k=..., /thumb?k=...) that stay
+// valid for about an hour. Every media link becomes a server-held remote
+// token, so dotplays hosts never need to be in the /api/media allowlist.
+
+// Raw upstream media URL (and kind) for the primary media of a mapped result.
+const dotplaysProbeTargets = new WeakMap();
+
+function resetDotplaysState() {
+  dotplaysCooldownUntil = 0;
+}
+
+function dotplaysOrigin() {
+  try {
+    return new URL(DOTPLAYS_BASE_URL).origin;
+  } catch {
+    return DOTPLAYS_DEFAULT_BASE_URL;
+  }
+}
+
+function dotplaysReferer() {
+  return `${dotplaysOrigin()}/video-downloader`;
+}
+
+function dotplaysAbsoluteUrl(value, baseUrl = DOTPLAYS_BASE_URL) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const base = String(baseUrl || DOTPLAYS_DEFAULT_BASE_URL).replace(/\/+$/, '');
+  let resolved;
+  try {
+    resolved = new URL(raw, `${base}/`);
+  } catch {
+    return '';
+  }
+  if (resolved.protocol !== 'https:') return '';
+  if (resolved.username || resolved.password) return '';
+  if (isPrivateOrLocalHost(resolved.hostname)) return '';
+  return resolved.href;
+}
+
+function dotplaysQualityRank(label) {
+  const text = String(label || '').trim().toLowerCase();
+  if (!text) return 0;
+  const numeric = text.match(/(\d{3,4})\s*p/);
+  if (numeric) return Number(numeric[1]);
+  if (/(^|[^a-z])(4k|uhd|2160)/.test(text)) return 2160;
+  if (/(^|[^a-z])(2k|1440)/.test(text)) return 1440;
+  if (/(^|[^a-z])(fhd|full\s*hd|1080)/.test(text)) return 1080;
+  if (/(^|[^a-z])hd([^a-z]|$)/.test(text)) return 900;
+  if (/(^|[^a-z])sd([^a-z]|$)/.test(text)) return 480;
+  if (/(^|[^a-z])original([^a-z]|$)/.test(text)) return 1;
+  return 0;
+}
+
+function dotplaysBestFormats(formats) {
+  const videos = [];
+  const audios = [];
+  const images = [];
+  for (const format of Array.isArray(formats) ? formats : []) {
+    if (!format || typeof format !== 'object') continue;
+    const type = String(format.type || '').toLowerCase();
+    const ext = String(format.ext || '')
+      .toLowerCase()
+      .replace(/^\./, '');
+    const label = textValue(format.label || '');
+    if (type === 'video') {
+      videos.push({ ...format, type, ext: ext || 'mp4', label });
+    } else if (type === 'audio') {
+      audios.push({ ...format, type, ext: ext || 'mp3', label });
+    } else if (type === 'image' || type === 'gif') {
+      images.push({
+        ...format,
+        type,
+        ext: ext || (type === 'gif' ? 'gif' : 'jpg'),
+        label,
+      });
+    }
+  }
+  // Prefer video formats that actually carry audio; a silent stream is only
+  // used when nothing else exists (and the resolver rejects it downstream).
+  const withSound = videos.filter((format) => format.silent !== true);
+  const usableVideos = (withSound.length ? withSound : videos).sort(
+    (a, b) =>
+      dotplaysQualityRank(b.label) - dotplaysQualityRank(a.label) ||
+      (Number(b.size) || 0) - (Number(a.size) || 0)
+  );
+  const audio = audios.find((format) => format.ext === 'mp3') || audios[0] || null;
+  const image =
+    images.find((format) => /original/i.test(format.label)) ||
+    images[0] ||
+    null;
+  return { videos: usableVideos, audio, image };
+}
+
+// POST {base}/api/extract. Returns the validated upstream payload or null.
+// A 429 answer benches DotPlays until retryAfter (5 s..10 min) so racing
+// providers are not slowed down by repeated rate-limited requests.
+async function requestDotplaysExtract(url, options = {}) {
+  if (!DOTPLAYS_ENABLED || !DOTPLAYS_CONFIGURED) return null;
+  if (options.signal && options.signal.aborted) return null;
+  if (dotplaysCooldownUntil > Date.now()) return null;
+  const timeoutMs = Math.min(
+    Math.max(Number(options.timeoutMs) || DOTPLAYS_TIMEOUT_MS, 1000),
+    120000
+  );
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal =
+    options.signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : timeoutSignal;
+  const headers = {
+    'user-agent': DOTPLAYS_USER_AGENT,
+    'content-type': 'application/json',
+    accept: 'application/json',
+    origin: dotplaysOrigin(),
+    referer: dotplaysReferer(),
+  };
+  if (DOTPLAYS_COOKIE) headers.cookie = DOTPLAYS_COOKIE;
+  let response;
+  let raw;
+  try {
+    response = await fetch(`${DOTPLAYS_BASE_URL}/api/extract`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ url }),
+      redirect: 'follow',
+      signal,
+    });
+    raw = await response.text();
+  } catch (error) {
+    if (options.signal && options.signal.aborted) return null;
+    const timedOut =
+      Boolean(error && error.name === 'TimeoutError') || timeoutSignal.aborted;
+    console.warn(
+      `[dotplays] extract ${timedOut ? 'timed out' : 'failed'}:`,
+      String((error && error.message) || error).slice(0, 160)
+    );
+    return null;
+  }
+  let data = null;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    /* handled below */
+  }
+  if (!data || typeof data !== 'object') {
+    console.warn(
+      `[dotplays] upstream returned a non-JSON response (HTTP ${response.status})`
+    );
+    return null;
+  }
+  if (data.success === true) {
+    const wellFormed =
+      Array.isArray(data.items) &&
+      data.items.every((item) => item && Array.isArray(item.formats));
+    if (!wellFormed) {
+      console.warn('[dotplays] upstream response is missing items/formats');
+      return null;
+    }
+    return data;
+  }
+  const code =
+    (data.error && data.error.code) ||
+    (response.status === 429 ? 'RATE_LIMITED' : '');
+  if (response.status === 429 || code === 'RATE_LIMITED') {
+    const retryAfter = Number(
+      data.retryAfter || response.headers.get('retry-after')
+    );
+    const seconds =
+      Number.isFinite(retryAfter) && retryAfter > 0
+        ? retryAfter
+        : DOTPLAYS_COOLDOWN_DEFAULT_MS / 1000;
+    const waitMs = Math.min(
+      Math.max(Math.round(seconds * 1000), 5000),
+      DOTPLAYS_COOLDOWN_MAX_MS
+    );
+    dotplaysCooldownUntil = Date.now() + waitMs;
+    console.warn(
+      `[dotplays] rate limited (HTTP ${response.status}); pausing DotPlays for ${Math.round(
+        waitMs / 1000
+      )}s`
+    );
+    return null;
+  }
+  if (code === 'PLATFORM_MAINTENANCE') {
+    dotplaysCooldownUntil = Date.now() + 60_000;
+  }
+  console.warn(
+    `[dotplays] upstream error code=${code || 'UNKNOWN'} http=${response.status}`
+  );
+  return null;
+}
+
+// Maps a dotplays extract payload to the unified media shape. Every video
+// quality, MP3, thumbnail and carousel image is registered as a remote token.
+function mapDotplaysPayload(data, info, options = {}) {
+  if (!data || !info || data.success !== true) return null;
+  const platform = info.platform;
+  const baseUrl =
+    options.baseUrl || DOTPLAYS_BASE_URL || DOTPLAYS_DEFAULT_BASE_URL;
+  const base = String(baseUrl).replace(/\/+$/, '');
+  const referer = `${base}/video-downloader`;
+  const ffmpegAvailable =
+    typeof options.ffmpegAvailable === 'boolean'
+      ? options.ffmpegAvailable
+      : FFMPEG_AVAILABLE;
+  const metaIn =
+    data.metadata && typeof data.metadata === 'object' ? data.metadata : {};
+  const id = String(info.mediaId || '').trim();
+  const authorName = textValue(metaIn.author).replace(/^@+/, '');
+  const urlUsername = usernameFromUrl(info.normalizedUrl);
+  const author = normalizeSocialAuthor(
+    {
+      username: urlUsername || authorName || undefined,
+      nickname: authorName || urlUsername || undefined,
+    },
+    info
+  );
+  const title = textValue(metaIn.title || '');
+  const baseName = sanitizeFilename(
+    `${author.username || platform}-${id || 'media'}`
+  );
+  const itemsIn = Array.isArray(data.items) ? data.items : [];
+  const mappedItems = [];
+  const posters = [];
+  let audioSource = null;
+  let primaryProbe = null;
+
+  itemsIn.forEach((item, index) => {
+    if (!item || typeof item !== 'object') return;
+    const formats = dotplaysBestFormats(item.formats);
+    const itemType = String(item.type || '').toLowerCase();
+    const thumbUrl = dotplaysAbsoluteUrl(item.thumbnail, base);
+    const thumbEntry = thumbUrl
+      ? remoteTokenEntry(thumbUrl, {
+          platform,
+          ext: remoteExtFromUrl(thumbUrl, 'jpg'),
+          baseName: `${baseName}-thumb-${index + 1}`,
+          referer,
+        })
+      : null;
+    const suffix = itemsIn.length > 1 ? `-${index + 1}` : '';
+    const hasVideo =
+      formats.videos.length > 0 && itemType !== 'image' && itemType !== 'gif';
+
+    if (hasVideo) {
+      const tokens = [];
+      for (const format of formats.videos) {
+        const rawUrl = dotplaysAbsoluteUrl(format.url, base);
+        if (!rawUrl) continue;
+        const ext = /^[a-z0-9]{2,5}$/.test(format.ext) ? format.ext : 'mp4';
+        const token = remoteTokenEntry(rawUrl, {
+          platform,
+          ext,
+          filename: `${baseName}${suffix}.${ext}`,
+          baseName: `${baseName}${suffix}`,
+          referer,
+        });
+        if (!token) continue;
+        tokens.push({
+          rawUrl,
+          token,
+          ext,
+          rank: dotplaysQualityRank(format.label),
+          label: format.label || '',
+          silent: format.silent === true,
+        });
+      }
+      if (!tokens.length) return;
+      const best = tokens[0];
+      const qualities = tokens.map((entry) => ({
+        quality:
+          entry.label || String(entry.ext || 'mp4').toUpperCase(),
+        url: entry.token.url,
+        download: entry.token.download,
+      }));
+      mappedItems.push({
+        kind: 'video',
+        url: best.token.url,
+        download: best.token.download,
+        preset: true,
+        ext: best.ext,
+        width: 0,
+        height: best.rank || 0,
+        duration: Number(item.duration) || null,
+        hasAudio: !best.silent,
+        qualities,
+      });
+      posters.push(thumbEntry ? thumbEntry.url : null);
+      if (!primaryProbe) primaryProbe = { url: best.rawUrl, video: true };
+      if (!audioSource) {
+        audioSource = {
+          url: formats.audio
+            ? dotplaysAbsoluteUrl(formats.audio.url, base)
+            : '',
+          ext: formats.audio && formats.audio.ext ? formats.audio.ext : 'mp3',
+          streamUrl: best.rawUrl,
+          videoExt: best.ext,
+        };
+      }
+      return;
+    }
+
+    // Photo / carousel item: one image per item.
+    const imageFormat = formats.image;
+    if (!imageFormat) return;
+    const rawUrl = dotplaysAbsoluteUrl(imageFormat.url, base);
+    if (!rawUrl) return;
+    const ext = /^[a-z0-9]{2,5}$/.test(imageFormat.ext) ? imageFormat.ext : 'jpg';
+    const token = remoteTokenEntry(rawUrl, {
+      platform,
+      ext,
+      filename: `${baseName}${suffix}.${ext}`,
+      baseName: `${baseName}${suffix}`,
+      referer,
+    });
+    if (!token) return;
+    mappedItems.push({
+      kind: 'image',
+      url: token.url,
+      download: token.download,
+      preset: true,
+      ext,
+    });
+    posters.push(thumbEntry ? thumbEntry.url : null);
+    if (!primaryProbe) primaryProbe = { url: rawUrl, video: false };
+  });
+
+  if (!mappedItems.length) return null;
+
+  let audio = null;
+  if (audioSource && audioSource.url) {
+    audio = buildRemoteAudio(audioSource.url, {
+      platform,
+      baseName,
+      ext: audioSource.ext,
+      title,
+      ffmpegAvailable,
+      referer,
+    });
+  }
+  if (!audio && audioSource && audioSource.streamUrl && ffmpegAvailable) {
+    audio = buildExtractedAudioFromRemote(audioSource.streamUrl, {
+      platform,
+      baseName,
+      ext: audioSource.videoExt || 'mp4',
+      title,
+      ffmpegAvailable,
+      referer,
+      mp3BaseName: baseName,
+    });
+  }
+
+  const firstItem = itemsIn.find((item) => item && typeof item === 'object');
+  const duration =
+    Number(metaIn.duration) || Number(firstItem && firstItem.duration) || null;
+  const meta = {
+    id,
+    title,
+    description: '',
+    username: author.username,
+    full_name: author.nickname,
+    duration,
+  };
+  const built = buildOmniMedia(info, mappedItems, meta, { audio });
+  if (!built) return null;
+  built.engine = 'dotplays';
+  built.source = platform;
+  mappedItems.forEach((item, index) => {
+    if (built.images[index]) {
+      built.images[index].poster = posters[index] || null;
+    }
+  });
+  const primaryPoster = posters.find(Boolean) || null;
+  if (primaryPoster) {
+    built.cover = primaryPoster;
+  } else if (!built.cover && mappedItems[0].kind === 'image') {
+    built.cover = mappedItems[0].url;
+  }
+  if (primaryProbe) dotplaysProbeTargets.set(built, primaryProbe);
+  return built;
+}
+
+// Races dotplays with the platform resolvers. The primary media link is
+// probed before the result is accepted (a signed link can still be dead), so
+// a broken answer never wins the race.
+// RedNote share links forward an xsec_token that DotPlays rejects on some
+// notes (VIDEO_NOT_FOUND), while the same note resolves without it. Try the
+// URL as given first, then retry once with the token/source stripped.
+function dotplaysCandidateUrls(info) {
+  const primary = info && info.normalizedUrl;
+  if (!primary) return [];
+  if (!info || info.platform !== 'rednote') return [primary];
+  try {
+    const url = new URL(primary);
+    if (!url.searchParams.has('xsec_token')) return [primary];
+    const withoutToken = new URL(primary);
+    withoutToken.searchParams.delete('xsec_token');
+    withoutToken.searchParams.delete('xsec_source');
+    return [primary, withoutToken.href];
+  } catch {
+    return [primary];
+  }
+}
+
+async function resolveViaDotplays(info, options = {}) {
+  if (!DOTPLAYS_ENABLED || !DOTPLAYS_CONFIGURED || !info) return null;
+  if (!DOTPLAYS_PLATFORMS.has(info.platform)) return null;
+  if (!providerAllowed(info.platform, 'dotplays')) return null;
+  if (options.signal && options.signal.aborted) return null;
+  if (dotplaysCooldownUntil > Date.now()) return null;
+  const started = Date.now();
+  const label = `${info.platform}-resolve`;
+  let data = null;
+  for (const candidate of dotplaysCandidateUrls(info)) {
+    data = await requestDotplaysExtract(candidate, options);
+    if (data) break;
+    if (options.signal && options.signal.aborted) return null;
+    if (dotplaysCooldownUntil > Date.now()) return null;
+  }
+  if (!data) return null;
+  if (options.signal && options.signal.aborted) return null;
+  const mapped = mapDotplaysPayload(data, info);
+  if (!mapped) {
+    console.warn(
+      `[${label}] provider=dotplays status=no_media durationMs=${
+        Date.now() - started
+      }`
+    );
+    return null;
+  }
+  if (isSilentVideoData(mapped)) {
+    console.warn(
+      `[${label}] provider=dotplays status=silent_video durationMs=${
+        Date.now() - started
+      }`
+    );
+    return null;
+  }
+  const probeTarget = dotplaysProbeTargets.get(mapped);
+  if (probeTarget && probeTarget.url) {
+    const probe = await probeStream(probeTarget.url, {
+      expect: probeTarget.video ? 'video' : undefined,
+      rejectHtml: probeTarget.video ? undefined : true,
+      pageReferer: dotplaysReferer(),
+      signal: options.signal,
+    });
+    if (options.signal && options.signal.aborted) return null;
+    if (probe.verdict !== 'ok') {
+      console.warn(
+        `[${label}] provider=dotplays status=probe_${probe.verdict} durationMs=${
+          Date.now() - started
+        }`
+      );
+      return null;
+    }
+    if (probe.sizeBytes && mapped.video && !mapped.video.sizeBytes) {
+      mapped.video.sizeBytes = probe.sizeBytes;
+    }
+  }
+  console.log(
+    `[${label}] provider=dotplays status=success type=${mapped.type} durationMs=${
+      Date.now() - started
+    }`
+  );
+  return mapped;
+}
+
+function dotplaysExtraRacer(info, name = 'dotplays') {
+  return {
+    name,
+    run: async (signal) => {
+      const data = await resolveViaDotplays(info, { signal });
+      return data && !isSilentVideoData(data) ? data : null;
+    },
+  };
+}
+
 // Runs the existing resolver chain alongside the extra racers (cobalt/tikwm).
 // The first usable result wins and the losers are aborted. When every racer
 // fails, the existing chain's own error is preserved so status codes and
@@ -8292,6 +9203,13 @@ async function resolveTikTokMedia(info) {
     });
   }
   if (
+    DOTPLAYS_ENABLED &&
+    DOTPLAYS_CONFIGURED &&
+    providerAllowed('tiktok', 'dotplays')
+  ) {
+    extraRacers.push(dotplaysExtraRacer(info));
+  }
+  if (
     COBALT_ENABLED &&
     COBALT_CONFIGURED &&
     providerAllowed('tiktok', 'cobalt')
@@ -8320,10 +9238,18 @@ async function resolveFacebookMedia(info) {
   maybePruneMergedTempFiles();
   const label = 'facebook-resolve';
 
-  // 1. Race: OmniDL backend (gallery-dl for photos, yt-dlp for videos)
-  //    against the btch /fbdown API. Both run at the same time; whichever
-  //    returns usable media first wins and the other is aborted.
+  // 1. Race: OmniDL backend (gallery-dl for photos, yt-dlp for videos),
+  //    DotPlays, the btch /fbdown API and cobalt. Whichever returns usable
+  //    media first wins and the others are aborted. DotPlays is listed first
+  //    so sequential mode tries the fast keyless provider first.
   const racers = [];
+  if (
+    DOTPLAYS_ENABLED &&
+    DOTPLAYS_CONFIGURED &&
+    providerAllowed('facebook', 'dotplays')
+  ) {
+    racers.push(dotplaysExtraRacer(info));
+  }
   if (OMNIDL_ENABLED && providerAllowed('facebook', 'omnidl')) {
     racers.push({
       name: 'omnidl',
@@ -9914,10 +10840,18 @@ async function resolveInstagramMedia(info) {
   const started = Date.now();
   const label = 'instagram-resolve';
 
-  // 1. Race: OmniDL backend (gallery-dl, then yt-dlp, with the Instagram
-  //    cookies) against the btch /igdl API. Both run at the same time;
-  //    whichever returns usable media first wins and the other is aborted.
+  // 1. Race: DotPlays, the OmniDL backend (gallery-dl, then yt-dlp, with the
+  //    Instagram cookies), the btch /igdl API and cobalt. Whichever returns
+  //    usable media first wins and the others are aborted. DotPlays is listed
+  //    first so sequential mode tries the fast keyless provider first.
   const racers = [];
+  if (
+    DOTPLAYS_ENABLED &&
+    DOTPLAYS_CONFIGURED &&
+    providerAllowed('instagram', 'dotplays')
+  ) {
+    racers.push(dotplaysExtraRacer(info));
+  }
   if (OMNIDL_ENABLED && providerAllowed('instagram', 'omnidl')) {
     racers.push({
       name: 'omnidl',
@@ -10097,6 +11031,13 @@ async function resolveThreadsExisting(info, signal) {
 async function resolveThreadsMedia(info) {
   const extraRacers = [];
   if (
+    DOTPLAYS_ENABLED &&
+    DOTPLAYS_CONFIGURED &&
+    providerAllowed('threads', 'dotplays')
+  ) {
+    extraRacers.push(dotplaysExtraRacer(info));
+  }
+  if (
     COBALT_ENABLED &&
     COBALT_CONFIGURED &&
     providerAllowed('threads', 'cobalt')
@@ -10114,6 +11055,390 @@ async function resolveThreadsMedia(info) {
       'NO_MEDIA'
     ),
     'threads'
+  );
+}
+
+/* --- X (Twitter): fxtwitter metadata + media, raced with dotplays/cobalt -- */
+
+const FX_TWITTER_API_BASE = 'https://api.fxtwitter.com';
+const FX_TWITTER_TIMEOUT_MS = 15000;
+const xProbeTargets = new WeakMap();
+
+async function requestFxTwitterStatus(parts, options = {}) {
+  if (!parts || !parts.id) return null;
+  const path = parts.username
+    ? `${encodeURIComponent(parts.username)}/status/${encodeURIComponent(parts.id)}`
+    : `i/status/${encodeURIComponent(parts.id)}`;
+  const timeoutMs = Math.min(
+    Math.max(Number(options.timeoutMs) || FX_TWITTER_TIMEOUT_MS, 1000),
+    30000
+  );
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal =
+    options.signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : timeoutSignal;
+  let response;
+  let raw;
+  try {
+    response = await fetch(`${FX_TWITTER_API_BASE}/${path}`, {
+      headers: {
+        'user-agent': DESKTOP_UA,
+        accept: 'application/json',
+      },
+      redirect: 'follow',
+      signal,
+    });
+    raw = await response.text();
+  } catch (error) {
+    if (options.signal && options.signal.aborted) return null;
+    console.warn(
+      '[x-resolve] fxtwitter request failed:',
+      String((error && error.message) || error).slice(0, 160)
+    );
+    return null;
+  }
+  let data = null;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    /* handled below */
+  }
+  if (response.status === 404 || (data && data.code === 404)) {
+    return { notFound: true };
+  }
+  if (!response.ok || !data || data.code !== 200 || !data.tweet) return null;
+  return data;
+}
+
+// Maps an api.fxtwitter.com tweet payload to the unified media shape. The
+// tweet's `media.all` carries photos (pbs.twimg.com), videos and GIFs
+// (video.twimg.com MP4 + thumbnail); every file is served through /api/media
+// with the X CDN allow-list and referer.
+function mapFxTwitterPayload(payload, info, options = {}) {
+  if (!info || info.platform !== 'x') return null;
+  const tweet =
+    payload && typeof payload === 'object' && payload.tweet && typeof payload.tweet === 'object'
+      ? payload.tweet
+      : null;
+  if (!tweet) return null;
+  const mediaIn = tweet.media && typeof tweet.media === 'object' ? tweet.media : {};
+  const rawEntries = Array.isArray(mediaIn.all)
+    ? mediaIn.all
+    : [
+        ...(Array.isArray(mediaIn.photos) ? mediaIn.photos : []),
+        ...(Array.isArray(mediaIn.videos) ? mediaIn.videos : []),
+      ];
+  const authorIn = tweet.author && typeof tweet.author === 'object' ? tweet.author : {};
+  const author = normalizeSocialAuthor(
+    {
+      username: authorIn.screen_name || authorIn.username || undefined,
+      nickname: authorIn.name || authorIn.screen_name || authorIn.username || undefined,
+      avatar: authorIn.avatar_url || undefined,
+      verified: Boolean(
+        (authorIn.verification && authorIn.verification.verified) ||
+          authorIn.verified ||
+          authorIn.is_verified
+      ),
+    },
+    info
+  );
+  const id = String(tweet.id || info.mediaId || '').trim();
+  const items = [];
+  for (const entry of Array.isArray(rawEntries) ? rawEntries : []) {
+    if (!entry || typeof entry !== 'object') continue;
+    const type = String(entry.type || '').toLowerCase();
+    // Only direct HTTPS CDN files are accepted; fxtwitter also lists HLS
+    // playlists in `formats`/`variants`, which are skipped here.
+    const rawUrl = normalizeMediaUrl(entry.url);
+    if (!rawUrl) continue;
+    const urlExt = extensionFromUrl(rawUrl, '').replace(/^\./, '').toLowerCase();
+    // Only direct MP4/image files are accepted; HLS playlists (m3u8) are not
+    // playable through the media proxy and are skipped.
+    if (urlExt === 'm3u8') continue;
+    const isVideo =
+      type === 'video' ||
+      type === 'gif' ||
+      ['mp4', 'webm', 'mov', 'm4v'].includes(urlExt);
+    if (!isVideo && type && type !== 'photo' && type !== 'image') continue;
+    const thumb = normalizeMediaUrl(entry.thumbnail_url || entry.thumbnail);
+    const item = {
+      kind: isVideo ? 'video' : 'image',
+      url: rawUrl,
+      directUrl: rawUrl,
+      thumbnail: thumb || '',
+      width: Number(entry.width) || 0,
+      height: Number(entry.height) || 0,
+      ext: urlExt || (isVideo ? 'mp4' : 'jpg'),
+    };
+    if (isVideo) {
+      item.duration = Number(entry.duration) || null;
+      item.hasAudio = true;
+    }
+    items.push(item);
+  }
+  if (!items.length) return null;
+  const longestVideo = items.reduce(
+    (max, item) =>
+      item.kind === 'video' ? Math.max(max, Number(item.duration) || 0) : max,
+    0
+  );
+  const meta = {
+    id,
+    title: textValue(tweet.text || ''),
+    description: '',
+    username: author.username,
+    full_name: author.nickname,
+    timestamp: Number(tweet.created_timestamp) || null,
+    duration: longestVideo || null,
+    view_count: tweet.views,
+    like_count: tweet.likes,
+    comment_count: tweet.replies,
+    share_count: tweet.retweets,
+  };
+  const built = buildOmniMedia(info, items, meta, { author });
+  if (!built) return null;
+  built.engine = 'fxtwitter';
+  built.source = 'x';
+  built.permalink = info.normalizedUrl;
+  const primary = items.find((item) => item.kind === 'video') || items[0];
+  if (primary && primary.url) {
+    xProbeTargets.set(built, {
+      url: primary.url,
+      video: primary.kind === 'video',
+    });
+  }
+  return built;
+}
+
+async function resolveXViaFxTwitter(info, options = {}) {
+  if (!info || info.platform !== 'x') return null;
+  if (!providerAllowed('x', 'fxtwitter')) return null;
+  if (options.signal && options.signal.aborted) return null;
+  const started = Date.now();
+  const status = extractXStatus(info.normalizedUrl) || {
+    id: info.mediaId,
+    username: '',
+  };
+  if (!status.id) return null;
+  const payload = await requestFxTwitterStatus(status, options);
+  if (options.signal && options.signal.aborted) return null;
+  if (!payload) return null;
+  if (payload.notFound) {
+    throw new ApiError(
+      404,
+      'This post could not be found. It may be private or deleted.',
+      'NOT_FOUND'
+    );
+  }
+  const mapped = mapFxTwitterPayload(payload, info);
+  if (!mapped) {
+    console.warn(
+      `[x-resolve] provider=fxtwitter status=no_media durationMs=${
+        Date.now() - started
+      }`
+    );
+    throw new ApiError(
+      422,
+      'This post contains no video or photo to download.',
+      'NO_MEDIA'
+    );
+  }
+  const target = xProbeTargets.get(mapped);
+  if (target && target.url) {
+    const probe = await probeStream(target.url, {
+      expect: target.video ? 'video' : undefined,
+      rejectHtml: target.video ? undefined : true,
+      pageReferer: 'https://x.com/',
+      signal: options.signal,
+    });
+    if (options.signal && options.signal.aborted) return null;
+    if (probe.verdict !== 'ok') {
+      console.warn(
+        `[x-resolve] provider=fxtwitter status=probe_${probe.verdict} durationMs=${
+          Date.now() - started
+        }`
+      );
+      return null;
+    }
+    if (probe.sizeBytes && mapped.video && !mapped.video.sizeBytes) {
+      mapped.video.sizeBytes = probe.sizeBytes;
+    }
+  }
+  console.log(
+    `[x-resolve] provider=fxtwitter status=success type=${mapped.type} durationMs=${
+      Date.now() - started
+    }`
+  );
+  return mapped;
+}
+
+async function resolveXMedia(info) {
+  maybePruneMergedTempFiles();
+  const racers = [];
+  let explicitError = null;
+  if (
+    DOTPLAYS_ENABLED &&
+    DOTPLAYS_CONFIGURED &&
+    providerAllowed('x', 'dotplays')
+  ) {
+    racers.push(dotplaysExtraRacer(info));
+  }
+  if (
+    COBALT_ENABLED &&
+    COBALT_CONFIGURED &&
+    providerAllowed('x', 'cobalt')
+  ) {
+    racers.push(cobaltExtraRacer(info));
+  }
+  if (YT_DLP_ENABLED && providerAllowed('x', 'ytdlp')) {
+    racers.push({
+      name: 'ytdlp',
+      run: async (signal) => {
+        const started = Date.now();
+        try {
+          const data = await resolveViaYtDlp('x', info.normalizedUrl, undefined, {
+            signal,
+          });
+          console.log(
+            `[x-resolve] provider=ytdlp status=success durationMs=${
+              Date.now() - started
+            }`
+          );
+          return data;
+        } catch (error) {
+          if (!(signal && signal.aborted)) {
+            console.warn(
+              `[x-resolve] provider=ytdlp status=failed durationMs=${
+                Date.now() - started
+              }:`,
+              String((error && error.message) || '').slice(0, 200)
+            );
+          }
+          return null;
+        }
+      },
+    });
+  }
+
+  // fxtwitter is preferred for X because it carries the post text, author,
+  // stats, cover and every video rendition (1080p/720p/...) or photo in a
+  // gallery. It gets a short head start over dotplays/cobalt/yt-dlp; if it is
+  // slow or unavailable, the fallback race starts and fxtwitter can still
+  // win if it settles first.
+  if (providerAllowed('x', 'fxtwitter')) {
+    const fxOutcome = resolveXViaFxTwitter(info).then(
+      (data) => ({ data }),
+      (error) => ({ error })
+    );
+    const TIMEOUT = Symbol('fxtwitter-headstart');
+    let timer = null;
+    const headstart = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(TIMEOUT), 3500);
+      if (timer.unref) timer.unref();
+    });
+    const first = await Promise.race([fxOutcome, headstart]);
+    clearTimeout(timer);
+    if (first !== TIMEOUT) {
+      if (first.data) return first.data;
+      if (first.error instanceof ApiError) throw first.error;
+    }
+    if (!racers.length) {
+      const outcome = first === TIMEOUT ? await fxOutcome : first;
+      if (outcome.data) return outcome.data;
+      if (outcome.error instanceof ApiError) throw outcome.error;
+      throw new ApiError(502, PLATFORM_ERROR_MESSAGES.x, 'NO_MEDIA');
+    }
+    const raceEntries =
+      first === TIMEOUT
+        ? [
+            {
+              name: 'fxtwitter',
+              run: async () => {
+                const outcome = await fxOutcome;
+                if (outcome.data) return outcome.data;
+                if (outcome.error instanceof ApiError) {
+                  explicitError = explicitError || outcome.error;
+                }
+                return null;
+              },
+            },
+            ...racers,
+          ]
+        : racers;
+    const raced = await raceResolvers('x-resolve', raceEntries, 'x');
+    if (raced) return raced;
+    if (explicitError) throw explicitError;
+    throw new ApiError(502, PLATFORM_ERROR_MESSAGES.x, 'NO_MEDIA');
+  }
+
+  if (!racers.length) {
+    throw new ApiError(502, PLATFORM_ERROR_MESSAGES.x, 'NO_MEDIA');
+  }
+  const raced = await raceResolvers('x-resolve', racers, 'x');
+  if (raced) return raced;
+  if (explicitError) throw explicitError;
+  throw new ApiError(502, PLATFORM_ERROR_MESSAGES.x, 'NO_MEDIA');
+}
+
+/* --- RedNote (XiaoHongShu): DotPlays first, cobalt + yt-dlp fallbacks ---- */
+
+async function resolveRedNoteExisting(info, signal) {
+  maybePruneMergedTempFiles();
+  const label = 'rednote-resolve';
+  if (signal && signal.aborted) return null;
+  if (YT_DLP_ENABLED && providerAllowed('rednote', 'ytdlp')) {
+    const started = Date.now();
+    try {
+      const data = await resolveViaYtDlp(
+        'rednote',
+        info.normalizedUrl,
+        undefined,
+        signal ? { signal } : {}
+      );
+      console.log(
+        `[${label}] provider=ytdlp status=success durationMs=${
+          Date.now() - started
+        }`
+      );
+      return data;
+    } catch (error) {
+      if (signal && signal.aborted) return null;
+      console.warn(
+        `[${label}] provider=ytdlp status=failed durationMs=${
+          Date.now() - started
+        }:`,
+        String((error && error.message) || '').slice(0, 200)
+      );
+    }
+  }
+  throw new ApiError(502, PLATFORM_ERROR_MESSAGES.rednote, 'NO_MEDIA');
+}
+
+async function resolveRedNoteMedia(info) {
+  maybePruneMergedTempFiles();
+  const extraRacers = [];
+  if (
+    DOTPLAYS_ENABLED &&
+    DOTPLAYS_CONFIGURED &&
+    providerAllowed('rednote', 'dotplays')
+  ) {
+    extraRacers.push(dotplaysExtraRacer(info));
+  }
+  if (
+    COBALT_ENABLED &&
+    COBALT_CONFIGURED &&
+    providerAllowed('rednote', 'cobalt')
+  ) {
+    extraRacers.push(cobaltExtraRacer(info));
+  }
+  if (!extraRacers.length) return resolveRedNoteExisting(info);
+  return raceWithExisting(
+    'rednote-resolve',
+    (signal) => resolveRedNoteExisting(info, signal),
+    extraRacers,
+    new ApiError(502, PLATFORM_ERROR_MESSAGES.rednote, 'NO_MEDIA'),
+    'rednote'
   );
 }
 
@@ -11187,6 +12512,8 @@ async function handleV1Resolve(req, res, requestUrl) {
       vk: resolveVkMedia,
       vimeo: resolveVimeoMedia,
       dailymotion: resolveDailymotionMedia,
+      x: resolveXMedia,
+      rednote: resolveRedNoteMedia,
     };
     if (!resolvers[prepared.platform]) {
       return sendV1Error(
@@ -11275,6 +12602,32 @@ async function handleDailymotionResolve(req, res, requestUrl) {
   );
   const info = await expandSocialInfoSafely(prepared, 'dailymotion-resolve');
   const data = await resolveWithCache(info, resolveDailymotionMedia, 'dailymotion');
+  sendJson(res, req, 200, data);
+}
+
+async function handleXResolve(req, res, requestUrl) {
+  const raw = requestUrl.searchParams.get('url') || '';
+  const prepared = prepareSocialResolve(
+    req, raw, 'x',
+    'Paste an X link to get started.',
+    'That doesn’t look like an X post link. Try something like https://x.com/user/status/123…',
+    'x-resolve'
+  );
+  const info = await expandSocialInfoSafely(prepared, 'x-resolve');
+  const data = await resolveWithCache(info, resolveXMedia, 'x');
+  sendJson(res, req, 200, data);
+}
+
+async function handleRedNoteResolve(req, res, requestUrl) {
+  const raw = requestUrl.searchParams.get('url') || '';
+  const prepared = prepareSocialResolve(
+    req, raw, 'rednote',
+    'Paste a RedNote link to get started.',
+    'That doesn’t look like a RedNote link. Try something like https://www.xiaohongshu.com/explore/… or an xhslink.com share link.',
+    'rednote-resolve'
+  );
+  const info = await expandSocialInfoSafely(prepared, 'rednote-resolve');
+  const data = await resolveWithCache(info, resolveRedNoteMedia, 'rednote');
   sendJson(res, req, 200, data);
 }
 
@@ -11368,7 +12721,11 @@ async function handleMedia(req, res, requestUrl) {
                         ? 'https://vimeo.com/'
                         : isDailymotionCdnHost(current.hostname)
                           ? 'https://www.dailymotion.com/'
-                          : 'https://www.tiktok.com/',
+                          : isXCdnHost(current.hostname)
+                            ? 'https://x.com/'
+                            : isRedNoteCdnHost(current.hostname)
+                              ? 'https://www.xiaohongshu.com/'
+                              : 'https://www.tiktok.com/',
           },
           redirect: 'manual',
           signal: mediaAbort.signal,
@@ -12913,6 +14270,8 @@ const LEGACY_PAGE_REDIRECTS = new Map([
   ['/vk.html', '/vk'],
   ['/vimeo.html', '/vimeo'],
   ['/dailymotion.html', '/dailymotion'],
+  ['/x.html', '/x'],
+  ['/rednote.html', '/rednote'],
   ['/about.html', '/about'],
   ['/contact.html', '/contact'],
   ['/privacy.html', '/privacy'],
@@ -12970,6 +14329,12 @@ async function serveStatic(req, res, requestUrl) {
   }
   if (pathname === '/dailymotion' || pathname === '/dailymotion/') {
     pathname = '/dailymotion.html';
+  }
+  if (pathname === '/x' || pathname === '/x/') {
+    pathname = '/x.html';
+  }
+  if (pathname === '/rednote' || pathname === '/rednote/') {
+    pathname = '/rednote.html';
   }
   if (pathname === '/about' || pathname === '/about/') {
     pathname = '/about.html';
@@ -13484,6 +14849,7 @@ function adminSettingsView() {
     'DAILYMOTION_ACCESS_TOKEN',
     'DAILYMOTION_CLIENT_SECRET',
     'COBALT_API_KEY',
+    'DOTPLAYS_COOKIE',
   ]) {
     secrets[key] = maskSecretValue(adminSetting(key));
   }
@@ -13513,6 +14879,10 @@ function adminSettingsView() {
       TIKWM_API_URL: TIKWM_API_URL,
       TIKWM_TIMEOUT_MS: TIKWM_TIMEOUT_MS,
       TIKTOK_TUNNEL_ATTEMPTS: TIKTOK_TUNNEL_ATTEMPTS,
+      DOTPLAYS_ENABLED: DOTPLAYS_ENABLED,
+      DOTPLAYS_BASE_URL: DOTPLAYS_BASE_URL,
+      DOTPLAYS_TIMEOUT_MS: DOTPLAYS_TIMEOUT_MS,
+      DOTPLAYS_USER_AGENT: DOTPLAYS_USER_AGENT,
       PARALLEL_RACING_ENABLED: PARALLEL_RACING_ENABLED,
       YT_DLP_ENABLED: YT_DLP_ENABLED,
       PROVIDER_ACCESS: PROVIDER_ACCESS,
@@ -13580,6 +14950,9 @@ const ADMIN_PLAIN_KEYS = [
   'COBALT_API_URLS',
   'TIKWM_ENABLED',
   'TIKWM_API_URL',
+  'DOTPLAYS_ENABLED',
+  'DOTPLAYS_BASE_URL',
+  'DOTPLAYS_USER_AGENT',
   'PARALLEL_RACING_ENABLED',
   'YT_DLP_ENABLED',
   'PROVIDER_ACCESS',
@@ -13611,6 +14984,7 @@ const ADMIN_BOOL_KEYS = new Set([
   'BOXLAND_ENABLED',
   'COBALT_ENABLED',
   'TIKWM_ENABLED',
+  'DOTPLAYS_ENABLED',
   'PARALLEL_RACING_ENABLED',
   'YT_DLP_ENABLED',
   'THREADS_API_ENABLED',
@@ -13622,6 +14996,7 @@ const ADMIN_BOOL_KEYS = new Set([
 const ADMIN_SECRET_KEYS = [
   'BOXLAND_API_KEYS',
   'COBALT_API_KEY',
+  'DOTPLAYS_COOKIE',
   'VIMEO_ACCESS_TOKEN',
   'VIMEO_CLIENT_SECRET',
   'VIMEO_CLIENT_BASIC',
@@ -13684,6 +15059,18 @@ async function handleAdminSettingsPost(req, res) {
       else delete next[key];
       continue;
     }
+    if (key === 'DOTPLAYS_BASE_URL') {
+      const normalized = normalizeDotplaysBaseUrl(value);
+      if (normalized) next[key] = normalized;
+      else delete next[key];
+      continue;
+    }
+    if (key === 'DOTPLAYS_USER_AGENT') {
+      const text = String(value ?? '').trim().slice(0, 512);
+      if (text) next[key] = text;
+      else delete next[key];
+      continue;
+    }
     if (key === 'PUBLIC_ORIGIN') {
       next[key] = normalizeOrigin(String(value || ''));
       continue;
@@ -13738,6 +15125,7 @@ function handleAdminCacheClear(req, res) {
   resolveResultCache.clear();
   ytDlpCache.clear();
   resetCobaltState();
+  resetDotplaysState();
   console.log('[admin] resolve caches cleared');
   return sendJson(res, req, 200, { ok: true });
 }
@@ -13913,6 +15301,14 @@ async function handleRequest(req, res) {
       }
       return await handleDailymotionMedia(req, res, requestUrl);
     }
+    if (requestUrl.pathname === '/api/x/resolve') {
+      if (req.method !== 'GET') return methodNotAllowed(res, req, 'GET');
+      return await handleXResolve(req, res, requestUrl);
+    }
+    if (requestUrl.pathname === '/api/rednote/resolve') {
+      if (req.method !== 'GET') return methodNotAllowed(res, req, 'GET');
+      return await handleRedNoteResolve(req, res, requestUrl);
+    }
     if (requestUrl.pathname === '/api/media') {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         return methodNotAllowed(res, req, 'GET, HEAD');
@@ -14038,7 +15434,7 @@ function start() {
       OMNIDL_ENABLED ? 'on' : 'off'
     } (cookies) -> boxland -> yt-dlp | threads: api -> omnidl -> yt-dlp | threads API ${
       THREADS_API_ENABLED && THREADS_API_URL ? 'on' : 'off'
-    } | vk: scrape + yt-dlp | vimeo/dailymotion: own API -> yt-dlp fallback`
+    } | vk: scrape + yt-dlp | vimeo/dailymotion: own API -> yt-dlp fallback | x: fxtwitter -> dotplays/cobalt -> yt-dlp | rednote: dotplays/cobalt -> yt-dlp`
   );
   console.log(
     `  cobalt: ${
@@ -14150,6 +15546,7 @@ const INITIAL_SETTING_VALUES = {
   BOXLAND_DAILY_LIMIT_PER_KEY,
   COBALT_TIMEOUT_MS,
   TIKWM_TIMEOUT_MS,
+  DOTPLAYS_TIMEOUT_MS,
   TIKTOK_TUNNEL_ATTEMPTS,
   MEDIA_TIMEOUT_MS,
   RESOLVE_CACHE_TTL_MS,
@@ -14251,6 +15648,15 @@ module.exports = {
   resolveViaCobalt,
   resolveTikTokViaCobalt,
   resetCobaltState,
+  DOTPLAYS_DEFAULT_BASE_URL,
+  DOTPLAYS_DEFAULT_USER_AGENT,
+  DOTPLAYS_PLATFORMS,
+  normalizeDotplaysBaseUrl,
+  dotplaysQualityRank,
+  requestDotplaysExtract,
+  mapDotplaysPayload,
+  resolveViaDotplays,
+  resetDotplaysState,
   fetchTikTokMeta,
   tikwmAbsoluteUrl,
   pickTikwmCover,
@@ -14316,6 +15722,16 @@ module.exports = {
   resolveVkMedia,
   resolveVimeoMedia,
   resolveDailymotionMedia,
+  resolveXMedia,
+  resolveXViaFxTwitter,
+  mapFxTwitterPayload,
+  resolveRedNoteMedia,
+  isXHost,
+  isXCdnHost,
+  extractXStatus,
+  isRedNoteHost,
+  extractRedNoteId,
+  isRedNoteCdnHost,
   VIMEO_RESOLVER_ORDER,
   DAILYMOTION_RESOLVER_ORDER,
   mapVimeoVideo,

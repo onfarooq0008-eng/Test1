@@ -111,9 +111,8 @@ function readRecent() {
 
 function clearRecent() {
   try {
-    localStorage.removeItem(config.recentKey);
-    const legacyKey = String(config.recentKey || '').replace('fastmediadl:', 'tokgrab:');
-    if (legacyKey) localStorage.removeItem(legacyKey);
+    localStorage.removeItem(RECENT_KEY);
+    localStorage.removeItem(LEGACY_RECENT_KEY);
   } catch {
     /* storage may be unavailable */
   }

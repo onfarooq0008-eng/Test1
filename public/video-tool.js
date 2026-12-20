@@ -195,19 +195,104 @@ function remember(url, label) {
 /* Rendering                                                           */
 /* ------------------------------------------------------------------ */
 
+function mediaTile(item, index) {
+  const link = document.createElement('a');
+  link.className = 'gallery-item';
+  link.href = item.download;
+  link.setAttribute('download', '');
+  link.title =
+    item.kind === 'video'
+      ? `Download video ${index + 1}`
+      : `Download photo ${index + 1}`;
+
+  if (item.kind === 'video') {
+    link.classList.add('gallery-video', 'loaded');
+    const clip = document.createElement('video');
+    clip.muted = true;
+    clip.playsInline = true;
+    clip.preload = 'metadata';
+    if (item.poster) clip.poster = item.poster;
+    clip.src = item.url;
+    link.appendChild(clip);
+    return link;
+  }
+
+  const img = document.createElement('img');
+  img.alt = `Photo ${index + 1}`;
+  img.decoding = 'async';
+  if (index < 8) {
+    img.loading = 'eager';
+    if (index < 4) img.fetchPriority = 'high';
+  } else {
+    img.loading = 'lazy';
+  }
+  img.addEventListener(
+    'load',
+    () => {
+      img.classList.add('loaded');
+      link.classList.add('loaded');
+    },
+    { once: true }
+  );
+  img.addEventListener(
+    'error',
+    () => {
+      link.classList.add('failed');
+      img.classList.add('loaded');
+    },
+    { once: true }
+  );
+  img.src = item.url;
+  link.appendChild(img);
+  return link;
+}
+
+function renderVideoPreview(url, cover) {
+  preview.classList.add('has-video');
+  const video = document.createElement('video');
+  video.controls = true;
+  video.playsInline = true;
+  video.preload = 'metadata';
+  if (cover) video.poster = cover;
+  video.src = url;
+  video.addEventListener(
+    'error',
+    () =>
+      toast(
+        'Preview failed to load — you can still try the download button.',
+        4200
+      ),
+    { once: true }
+  );
+  preview.appendChild(video);
+}
+
 function renderPreview(data) {
   preview.innerHTML = '';
   preview.classList.remove('has-video', 'has-gallery', 'has-image');
 
-  if (data.video) {
-    preview.classList.add('has-video');
-    const video = document.createElement('video');
-    video.controls = true;
-    video.playsInline = true;
-    video.preload = 'metadata';
-    if (data.cover) video.poster = data.cover;
-    video.src = data.video.url;
-    video.addEventListener(
+  const images = data.images || [];
+
+  if (images.length === 1 && !data.video) {
+    const single = images[0];
+    if (single.kind === 'video') {
+      renderVideoPreview(single.url, single.poster);
+      return;
+    }
+    preview.classList.add('has-image');
+    const link = document.createElement('a');
+    link.className = 'preview-image-link';
+    link.href = single.download;
+    link.setAttribute('download', '');
+    link.title = 'Download image';
+
+    const img = document.createElement('img');
+    img.className = 'preview-image';
+    img.src = single.url;
+    img.alt = 'Post image';
+    img.decoding = 'async';
+    img.fetchPriority = 'high';
+    img.addEventListener(
       'error',
       () =>
         toast(
@@ -216,17 +301,35 @@ function renderPreview(data) {
         ),
       { once: true }
     );
-    preview.appendChild(video);
+    link.appendChild(img);
+    preview.appendChild(link);
+    return;
+  }
+
+  if (images.length) {
+    preview.classList.add('has-gallery');
+    const gallery = document.createElement('div');
+    gallery.className = 'gallery';
+    images.forEach((image, index) => {
+      gallery.appendChild(mediaTile(image, index));
+    });
+    preview.appendChild(gallery);
+    return;
+  }
+
+  if (data.video) {
+    renderVideoPreview(data.video.url, data.cover);
     return;
   }
 
   const empty = document.createElement('p');
   empty.className = 'preview-empty';
-  empty.textContent = 'No playable video was found for this link.';
+  empty.textContent = 'No playable media was found for this link.';
   preview.appendChild(empty);
 }
 
 function render(data) {
+  data.images = Array.isArray(data.images) ? data.images : [];
   data.author = data.author || {};
   data.stats = data.stats || {};
   currentData = data;
@@ -257,15 +360,29 @@ function render(data) {
 
   const dateText = formatDate(data.createdAt);
   const durationText = formatDuration(data.duration);
-  $('#resDate').textContent = dateText;
-  $('#resDuration').textContent = durationText;
 
+  const hasVideo = Boolean(data.video);
+  const images = data.images;
+  let kindLabel = config.typeLabel;
+  if (!hasVideo && images.length) {
+    kindLabel = images.length > 1 ? `Photo gallery (${images.length})` : 'Photo';
+  } else if (hasVideo && images.length > 1) {
+    kindLabel = `Video + photo gallery (${images.length})`;
+  }
   const resolution =
     Number(data.width) > 0 && Number(data.height) > 0
       ? `${data.width}×${data.height}`
       : '';
-  $('#resType').textContent = [config.typeLabel, resolution].filter(Boolean).join(' · ');
-  $('#resDate').parentElement.hidden = !dateText && !durationText;
+  $('#resType').textContent = [kindLabel, resolution].filter(Boolean).join(' · ');
+  const resDate = $('#resDate');
+  const resDuration = $('#resDuration');
+  resDate.textContent = dateText;
+  resDuration.textContent = durationText;
+  resDate.hidden = !dateText;
+  resDuration.hidden = !durationText;
+  if (resDate.parentElement) {
+    resDate.parentElement.hidden = !kindLabel && !dateText && !durationText;
+  }
 
   const plays = Number(data.stats.plays || 0);
   const likes = Number(data.stats.likes || 0);
@@ -285,7 +402,44 @@ function render(data) {
     dlVideo.removeAttribute('href');
   }
 
-  copyBtn.hidden = !data.video;
+  const dlImage = $('#dlImage');
+  if (dlImage) {
+    if (images.length === 1 && !data.video && images[0].kind !== 'video') {
+      dlImage.hidden = false;
+      dlImage.href = images[0].download;
+      dlImage.setAttribute('download', '');
+    } else {
+      dlImage.hidden = true;
+      dlImage.removeAttribute('href');
+    }
+  }
+
+  const dlAudio = $('#dlAudio');
+  if (dlAudio) {
+    const hasMp3 = Boolean(data.audio && data.audio.mp3);
+    if (data.audio && (data.audio.mp3 || data.audio.download)) {
+      dlAudio.hidden = false;
+      dlAudio.href = hasMp3 ? data.audio.mp3 : data.audio.download;
+      dlAudio.setAttribute('download', '');
+      dlAudio.title = data.audio.title
+        ? `Audio: ${data.audio.title}`
+        : hasMp3
+          ? 'Download MP3 audio'
+          : 'Download audio';
+      const audioLabel = dlAudio.querySelector('span');
+      const audioBadge = dlAudio.querySelector('em');
+      if (audioLabel) audioLabel.textContent = hasMp3 ? 'Download MP3' : 'Download audio';
+      if (audioBadge) audioBadge.textContent = hasMp3 ? 'MP3' : 'AUDIO';
+    } else {
+      dlAudio.hidden = true;
+      dlAudio.removeAttribute('href');
+    }
+  }
+
+  const carouselNote = $('#carouselNote');
+  if (carouselNote) carouselNote.hidden = images.length <= 1;
+
+  copyBtn.hidden = !data.video && !images.length && !data.audio;
   renderPreview(data);
   result.hidden = false;
 }
@@ -451,10 +605,14 @@ if (downloadAnotherBtn) {
 }
 
 copyBtn.addEventListener('click', async () => {
-  if (!currentData || !currentData.video) return;
-  const ok = await copyText(
-    new URL(currentData.video.download, location.origin).href
-  );
+  if (!currentData) return;
+  const direct =
+    (currentData.video && currentData.video.download) ||
+    (currentData.images[0] && currentData.images[0].download) ||
+    (currentData.audio && (currentData.audio.mp3 || currentData.audio.download)) ||
+    '';
+  if (!direct) return;
+  const ok = await copyText(new URL(direct, location.origin).href);
   toast(
     ok
       ? 'Direct download link copied.'

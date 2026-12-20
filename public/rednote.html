@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RedNote (Xiaohongshu) Video &amp; Photo Downloader | FastMediaDL</title>
+  <meta name="description" content="Download RedNote (Xiaohongshu) videos and photo galleries free online. Paste a xiaohongshu.com, xhslink.com or rednote.com link to save MP4, MP3 or images.">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta name="author" content="FastMediaDL">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="canonical" href="__SITE_ORIGIN__/rednote">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="FastMediaDL">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="RedNote (Xiaohongshu) Video &amp; Photo Downloader | FastMediaDL">
+  <meta property="og:description" content="Download public RedNote (Xiaohongshu) videos and photo galleries free online. Paste a xiaohongshu.com, xhslink.com or rednote.com link and save MP4 or images.">
+  <meta property="og:url" content="__SITE_ORIGIN__/rednote">
+  <meta property="og:image" content="__SITE_ORIGIN__/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="FastMediaDL — free downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="RedNote (Xiaohongshu) Video &amp; Photo Downloader | FastMediaDL">
+  <meta name="twitter:description" content="Download public RedNote (Xiaohongshu) videos and photo galleries free online. Paste a xiaohongshu.com, xhslink.com or rednote.com link and save MP4 or images.">
+  <meta name="twitter:image" content="__SITE_ORIGIN__/og-image.png">
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=3">
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=3">
+  <link rel="icon" href="/favicon.ico?v=3" sizes="any">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3">
+  <link rel="manifest" href="/site.webmanifest">
+  <!-- FASTMEDIADL_HEAD -->
+  <link rel="stylesheet" href="/styles.css?v=1.6.7">
+  <link rel="stylesheet" href="/rednote.css?v=1.6.7">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "FastMediaDL RedNote (Xiaohongshu) Video and Photo Downloader",
+    "url": "__SITE_ORIGIN__/rednote",
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "Any",
+    "browserRequirements": "Requires JavaScript",
+    "description": "Download public RedNote (Xiaohongshu) videos, MP3 audio and photo galleries without logging in.",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "publisher": { "@type": "Organization", "name": "FastMediaDL", "url": "__SITE_ORIGIN__/" }
+  }
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What is RedNote?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "RedNote is the international name for Xiaohongshu (小红书), a Chinese social platform where creators share short videos and photo notes. FastMediaDL saves public RedNote notes — videos, photos and sometimes MP3 audio."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Do I need a RedNote account?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. FastMediaDL fetches public note metadata and media through its extraction provider, so no RedNote login, cookie or app is required. Private, deleted or region-locked notes cannot be fetched."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which RedNote links work?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Links in the form xiaohongshu.com/explore/ID (with or without query parameters), xiaohongshu.com/discovery/item/ID, rednote.com note links and xhslink.com or xhslink.cn share links work. Profile pages and search pages are not supported."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I download RedNote photo galleries?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. When a note contains several photos, each image is shown as a separate tile in the preview and can be downloaded on its own. Video notes are returned as MP4 with an MP3 audio option when available."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why did my xhslink share link fail?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Share links are expanded automatically, but if the note behind the link has been deleted, made private or restricted, the provider cannot read it. Open the link in a browser first; if it shows as unavailable, FastMediaDL cannot download it either."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do I download a RedNote video?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Copy the share link from the RedNote app or the note URL from a browser, paste it above and press Download. The preview appears with a video download button, an MP3 button when audio is available, and tiles for every photo."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is this RedNote downloader free to use?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. FastMediaDL is a free online RedNote (Xiaohongshu) downloader with no account, subscription or app install. It is supported by ads and fetches public notes without needing your RedNote login."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I download RedNote videos on iPhone or Android?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Open FastMediaDL in your phone's browser, paste a public RedNote note link or xhslink share link and tap Download. Videos, MP3 audio and photos are saved to your Files app or gallery, depending on your browser."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is this legal?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Download only media you own or have permission to use, and keep it for personal offline use. Respect RedNote's terms and the creator's rights."
+      }
+    }
+  ]
+}
+  </script>
+</head>
+<body data-tool="rednote" data-endpoint="/api/rednote/resolve" data-label="RedNote link" data-placeholder="Paste a RedNote or xhslink link" data-recent-key="fastmediadl:rednote:recent" data-type-label="RedNote video" data-badge="Public note" data-nickname="RedNote creator">
+  <div class="bg-glow bg-glow--rn" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow--rn-soft" aria-hidden="true"></div>
+
+  <header class="nav">
+    <a class="brand" href="/" aria-label="FastMediaDL home">
+      <img class="brand-icon" src="/favicon-192.png?v=3" alt="" width="34" height="34">
+      <span>Fast<span class="brand-grad">MediaDL</span></span>
+    </a>
+    <nav class="nav-links" aria-label="Tools and sections">
+      <details class="nav-drop">
+        <summary class="nav-drop-toggle" aria-controls="nav-tools-panel">
+          <span>Tools</span>
+          <svg class="nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <div class="nav-drop-panel" id="nav-tools-panel">
+          <p class="nav-drop-title">Download from</p>
+          <div class="nav-drop-grid">
+            <a href="/tiktok">TikTok</a>
+            <a href="/instagram">Instagram</a>
+            <a href="/facebook">Facebook</a>
+            <a href="/pinterest">Pinterest</a>
+            <a href="/threads">Threads</a>
+            <a href="/vk">VK</a>
+            <a href="/vimeo">Vimeo</a>
+            <a href="/dailymotion">Dailymotion</a>
+            <a href="/x">X</a>
+            <a href="/rednote" aria-current="page">RedNote</a>
+          </div>
+        </div>
+      </details>
+      <a class="nav-section" href="#how">How it works</a>
+      <a class="nav-section" href="#faq">FAQ</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="badge"><span class="dot" aria-hidden="true"></span> No login · Video &amp; photos · Free</div>
+      <h1>Download RedNote<br><span class="grad">videos &amp; photos</span></h1>
+      <p class="lede">Paste a public RedNote (Xiaohongshu) note or share link and save the video as MP4, the audio as MP3, or every photo in a gallery — no login.</p>
+
+      <form class="search" id="form" novalidate>
+        <div class="search-field">
+          <svg class="field-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+          </svg>
+          <input id="url" name="url" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+                 placeholder="Paste a RedNote or xhslink link" aria-label="RedNote note link">
+          <button type="button" class="clear-btn" id="clearBtn" aria-label="Clear link" title="Clear" hidden>&times;</button>
+          <button type="button" class="paste-btn" id="pasteBtn">Paste</button>
+        </div>
+        <button type="submit" class="cta" id="submitBtn">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="submitLabel">Download</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M4 20h16"/>
+          </svg>
+        </button>
+      </form>
+      <p class="trust-line"><span>No login</span><span>No app</span><span>Files not stored</span></p>
+
+      <p class="hint">Works with <strong>xiaohongshu.com/explore/…</strong>, <strong>rednote.com</strong> and <strong>xhslink.com</strong> or <strong>xhslink.cn</strong> share links</p>
+      <div class="recent" id="recent" hidden></div>
+    </section>
+
+    <div class="alert" id="error" role="status" aria-live="polite" hidden></div>
+
+    <section class="skeleton" id="skeleton" aria-hidden="true" hidden>
+      <div class="result-card">
+        <div class="preview shimmer-block"></div>
+        <div class="details">
+          <div class="sk-author">
+            <span class="sk-avatar shimmer-block"></span>
+            <span class="sk-line shimmer-block w-40"></span>
+          </div>
+          <span class="sk-line shimmer-block w-92"></span>
+          <span class="sk-line shimmer-block w-68"></span>
+          <span class="sk-line shimmer-block w-52"></span>
+          <span class="sk-btn shimmer-block"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="result" id="result" aria-live="polite" hidden>
+      <div class="result-card">
+        <div class="preview" id="preview"></div>
+        <div class="details">
+          <div class="author">
+            <img class="avatar" id="resAvatar" alt="" hidden>
+            <div class="who">
+              <strong id="resNickname"></strong>
+              <span id="resUsername"></span>
+            </div>
+            <span class="badge small" id="resBadge">Public note</span>
+          </div>
+
+          <p class="video-title" id="resTitle" hidden></p>
+
+          <div class="meta">
+            <span id="resType"></span>
+            <span id="resDate"></span>
+            <span id="resDuration"></span>
+          </div>
+
+          <div class="stats" id="stats" role="list" hidden>
+            <span class="stat" role="listitem" title="Views">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <b id="statPlays">0</b>
+            </span>
+            <span class="stat" role="listitem" title="Likes">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 3 8.5c0 2.3 1.5 4.05 3 5.5l6 6Z"/></svg>
+              <b id="statLikes">0</b>
+            </span>
+            <span class="stat" role="listitem" title="Comments">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+              <b id="statComments">0</b>
+            </span>
+          </div>
+
+          <div class="actions">
+            <a class="btn primary" id="dlVideo" href="#" download hidden>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M4 20h16"/></svg>
+              <span>Download video</span>
+              <em>MP4</em>
+            </a>
+            <a class="btn ghost" id="dlAudio" href="#" download hidden>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              <span>Download MP3</span>
+              <em>MP3</em>
+            </a>
+            <a class="btn ghost" id="dlImage" href="#" download hidden>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+              <span>Download photo</span>
+              <em>IMAGE</em>
+            </a>
+            <button class="btn subtle" id="copyBtn" type="button">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>Copy direct link</span>
+            </button>
+          </div>
+
+          <p class="note" id="carouselNote" hidden>Photo gallery — tap any tile above to save that image.</p>
+          <p class="note">Public RedNote notes only. Share links (xhslink.com / xhslink.cn) are expanded automatically; deleted or private notes cannot be fetched.</p>
+        </div>
+      </div>
+      <div class="result-cta">
+        <p>Want to save another link?</p>
+        <button type="button" class="btn ghost" data-download-another>Download another</button>
+      </div>
+    </section>
+
+    <section class="features" aria-label="Features">
+      <h2 class="sr-only">Why choose FastMediaDL</h2>
+      <article class="feature">
+        <span class="feature-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.7 8.9a2 2 0 0 1-1.2 0C6.9 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7a2 2 0 0 1 1.6 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1Z"/><path d="m9 12 2 2 4-4"/></svg>
+        </span>
+        <h3>No login</h3>
+        <p>No RedNote account, cookies or app needed. Paste a public note or share link and go.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="14" height="12" rx="2"/><path d="M16 10h4a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-4"/><path d="M6 20h8"/></svg>
+        </span>
+        <h3>Videos in MP4</h3>
+        <p>Save public video notes as MP4, using the best quality the provider returns.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+        </span>
+        <h3>Photo galleries</h3>
+        <p>Every image in a multi-photo note becomes its own download tile.</p>
+      </article>
+      <article class="feature">
+        <span class="feature-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        </span>
+        <h3>MP3 audio</h3>
+        <p>When a video note exposes its soundtrack, grab it as a separate MP3 file.</p>
+      </article>
+    </section>
+
+    <section class="how" id="how">
+      <div class="section-head">
+        <span class="eyebrow">Three steps</span>
+        <h2>From RedNote link to download in seconds</h2>
+      </div>
+      <ol class="steps">
+        <li>
+          <span class="step-num">1</span>
+          <h3>Copy the link</h3>
+          <p>Open the RedNote note and tap <strong>Share → Copy link</strong>, or copy the page URL from a browser.</p>
+        </li>
+        <li>
+          <span class="step-num">2</span>
+          <h3>Paste it above</h3>
+          <p>Drop the note or xhslink link in the box. Share links are expanded automatically.</p>
+        </li>
+        <li>
+          <span class="step-num">3</span>
+          <h3>Save it</h3>
+          <p>Hit download to save the MP4, the MP3, or tap any photo tile to save that image.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="faq" id="faq">
+      <div class="section-head">
+        <span class="eyebrow">Good to know</span>
+        <h2>Frequently asked questions</h2>
+      </div>
+      <details>
+        <summary>What is RedNote?</summary>
+        <p>RedNote is the international name for Xiaohongshu (小红书), a Chinese social platform where creators share short videos and photo notes. FastMediaDL saves public RedNote notes — videos, photos and sometimes MP3 audio.</p>
+      </details>
+      <details>
+        <summary>Do I need a RedNote account?</summary>
+        <p>No. FastMediaDL fetches public note metadata and media through its extraction provider, so no RedNote login, cookie or app is required. Private, deleted or region-locked notes cannot be fetched.</p>
+      </details>
+      <details>
+        <summary>Which RedNote links work?</summary>
+        <p>Links in the form xiaohongshu.com/explore/ID (with or without query parameters), xiaohongshu.com/discovery/item/ID, rednote.com note links and xhslink.com or xhslink.cn share links work. Profile pages and search pages are not supported.</p>
+      </details>
+      <details>
+        <summary>Can I download RedNote photo galleries?</summary>
+        <p>Yes. When a note contains several photos, each image is shown as a separate tile in the preview and can be downloaded on its own. Video notes are returned as MP4 with an MP3 audio option when available.</p>
+      </details>
+      <details>
+        <summary>Why did my xhslink share link fail?</summary>
+        <p>Share links are expanded automatically, but if the note behind the link has been deleted, made private or restricted, the provider cannot read it. Open the link in a browser first; if it shows as unavailable, FastMediaDL cannot download it either.</p>
+      </details>
+      <details>
+        <summary>How do I download a RedNote video?</summary>
+        <p>Copy the share link from the RedNote app or the note URL from a browser, paste it above and press Download. The preview appears with a video download button, an MP3 button when audio is available, and tiles for every photo.</p>
+      </details>
+      <details>
+        <summary>Is this RedNote downloader free to use?</summary>
+        <p>Yes. FastMediaDL is a free online RedNote (Xiaohongshu) downloader with no account, subscription or app install. It is supported by ads and fetches public notes without needing your RedNote login.</p>
+      </details>
+      <details>
+        <summary>Can I download RedNote videos on iPhone or Android?</summary>
+        <p>Yes. Open FastMediaDL in your phone's browser, paste a public RedNote note link or xhslink share link and tap Download. Videos, MP3 audio and photos are saved to your Files app or gallery, depending on your browser.</p>
+      </details>
+      <details>
+        <summary>Is this legal?</summary>
+        <p>Download only media you own or have permission to use, and keep it for personal offline use. Respect RedNote's terms and the creator's rights.</p>
+      </details>
+    </section>
+    <section class="tool-about" aria-label="About the RedNote downloader">
+      <div class="section-head">
+        <span class="eyebrow">Free RedNote downloader</span>
+        <h2>Download RedNote videos and photo galleries online</h2>
+      </div>
+      <p>FastMediaDL is a free RedNote (Xiaohongshu) video and photo downloader that saves public notes without a login. Paste a xiaohongshu.com/explore/… link or an xhslink share link to preview the note and download the MP4, MP3 audio or every photo in a gallery. Share links are expanded automatically before fetching. No account, cookies or browser extension are needed. You can also try the <a href="/tiktok">TikTok downloader</a>, <a href="/instagram">Instagram downloader</a>, <a href="/facebook">Facebook downloader</a>, <a href="/pinterest">Pinterest downloader</a>, <a href="/threads">Threads downloader</a>, <a href="/vk">VK downloader</a>, <a href="/vimeo">Vimeo downloader</a>, <a href="/dailymotion">Dailymotion downloader</a> or <a href="/x">X downloader</a>.</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <a class="brand brand--small" href="/" aria-label="FastMediaDL home">
+          <img class="brand-icon" src="/favicon-192.png?v=3" alt="" width="34" height="34">
+          <span>Fast<span class="brand-grad">MediaDL</span></span>
+        </a>
+        <p>Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote. For personal, offline use only. FastMediaDL is not affiliated with any platform.</p>
+      </div>
+      <nav class="footer-links" aria-label="Footer">
+        <div>
+          <span class="footer-heading">Tools</span>
+          <a href="/tiktok">TikTok downloader</a>
+          <a href="/instagram">Instagram downloader</a>
+          <a href="/facebook">Facebook downloader</a>
+          <a href="/pinterest">Pinterest downloader</a>
+          <a href="/threads">Threads downloader</a>
+          <a href="/vk">VK downloader</a>
+          <a href="/vimeo">Vimeo downloader</a>
+          <a href="/dailymotion">Dailymotion downloader</a>
+          <a href="/x">X downloader</a>
+          <a href="/rednote">RedNote downloader</a>
+        </div>
+        <div>
+          <span class="footer-heading">Site</span>
+          <a href="/about">About</a>
+          <a href="/contact">Contact</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
+          <a href="/dmca">DMCA</a>
+        </div>
+      </nav>
+    </div>
+    <div class="footer-bottom">
+      <span>© <span id="year">2026</span> FastMediaDL. All rights reserved.</span>
+      <button type="button" class="footer-link" data-cookie-settings>Cookie settings</button>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <!-- FASTMEDIADL_COOKIE_BANNER -->
+
+  <script src="/site.js?v=1.6.7" defer></script>
+  <script src="/video-tool.js?v=1.6.7" defer></script>
+</body>
+</html>

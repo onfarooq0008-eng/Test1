@@ -101,6 +101,7 @@
             <label class="toggle"><input type="checkbox" id="f_BOXLAND_ENABLED"> Boxland enabled</label>
             <label class="toggle"><input type="checkbox" id="f_COBALT_ENABLED"> Cobalt enabled (every platform)</label>
             <label class="toggle"><input type="checkbox" id="f_TIKWM_ENABLED"> tikwm TikTok API enabled</label>
+            <label class="toggle"><input type="checkbox" id="f_DOTPLAYS_ENABLED"> DotPlays API enabled <small>(TikTok, Instagram, Facebook, Pinterest, Threads)</small></label>
             <label class="toggle"><input type="checkbox" id="f_YT_DLP_ENABLED"> yt-dlp enabled</label>
             <label class="toggle"><input type="checkbox" id="f_THREADS_API_ENABLED"> Threads API enabled</label>
             <label class="toggle"><input type="checkbox" id="f_OMNIDL_ENABLED"> OmniDL enabled</label>
@@ -146,6 +147,20 @@
             </label>
             <label class="field"><span>tikwm API URL</span>
               <input id="f_TIKWM_API_URL" type="text" placeholder="https://www.tikwm.com/api/">
+            </label>
+          </div>
+
+          <h3>DotPlays API</h3>
+          <p class="muted small">Embedded dotplays.com extractor (folded into this server — no extra service to run). It returns signed download links valid for about 1 hour and races the other providers on TikTok, Instagram, Facebook, Pinterest and Threads. VK, Vimeo and Dailymotion are not supported by dotplays. Upstream allows 20 extracts per minute; a rate-limit answer pauses DotPlays briefly.</p>
+          <div class="grid2">
+            <label class="field"><span>DotPlays API base URL <small>(https, default https://www.dotplays.com)</small></span>
+              <input id="f_DOTPLAYS_BASE_URL" type="text" placeholder="https://www.dotplays.com" spellcheck="false">
+            </label>
+            <label class="field"><span>DotPlays cookie <small>(optional, e.g. connect.sid=…)</small></span>
+              <input id="f_DOTPLAYS_COOKIE" type="password" autocomplete="new-password" placeholder="Leave blank to keep current">
+            </label>
+            <label class="field"><span>DotPlays User-Agent <small>(optional override)</small></span>
+              <input id="f_DOTPLAYS_USER_AGENT" type="text" spellcheck="false">
             </label>
           </div>
 
@@ -228,6 +243,7 @@
             <label class="field"><span>Boxland max concurrent</span><input id="f_BOXLAND_MAX_CONCURRENCY" type="number" min="1" max="8"></label>
             <label class="field"><span>Cobalt attempt timeout</span><input id="f_COBALT_TIMEOUT_MS" type="number" min="2000" max="30000"></label>
             <label class="field"><span>tikwm API timeout</span><input id="f_TIKWM_TIMEOUT_MS" type="number" min="2000" max="30000"></label>
+            <label class="field"><span>DotPlays API timeout</span><input id="f_DOTPLAYS_TIMEOUT_MS" type="number" min="5000" max="90000"></label>
             <label class="field"><span>TikTok cobalt tunnel attempts</span><input id="f_TIKTOK_TUNNEL_ATTEMPTS" type="number" min="1" max="5"></label>
             <label class="field"><span>Media download timeout</span><input id="f_MEDIA_TIMEOUT_MS" type="number" min="5000" max="3600000"></label>
             <label class="field"><span>Resolve cache TTL</span><input id="f_RESOLVE_CACHE_TTL_MS" type="number" min="0" max="600000"></label>
@@ -318,6 +334,6 @@
       </form>
     </section>
   </main>
-  <script src="/ui.js?v=1.0.5" defer></script>
+  <script src="/ui.js?v=1.0.6" defer></script>
 </body>
 </html>
