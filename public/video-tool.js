@@ -2,6 +2,9 @@
 
 const $ = (selector, root = document) => root.querySelector(selector);
 
+const uiText = (key, fallback, values) =>
+  typeof window.fmdT === 'function' ? window.fmdT(key, fallback, values) : fallback;
+
 const config = (() => {
   const data = document.body.dataset;
   return {
@@ -64,7 +67,7 @@ function formatDate(timestamp) {
   if (!timestamp) return '';
   const date = new Date(Number(timestamp) * 1000);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(document.documentElement.lang || undefined, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -81,7 +84,7 @@ function toast(message, duration = 3400) {
 function setLoading(loading) {
   submitBtn.disabled = loading;
   submitBtn.classList.toggle('loading', loading);
-  submitLabel.textContent = loading ? 'Fetching…' : 'Download';
+  submitLabel.textContent = loading ? uiText('fetchingEllipsis', 'Fetching…') : uiText('download', 'Download');
 }
 
 function showError(message) {
@@ -153,7 +156,7 @@ function renderRecent() {
 
   const label = document.createElement('span');
   label.className = 'recent-label';
-  label.textContent = 'Recent:';
+  label.textContent = uiText('recent', 'Recent:');
   recentWrap.appendChild(label);
 
   for (const item of items) {
@@ -173,9 +176,9 @@ function renderRecent() {
   const clear = document.createElement('button');
   clear.type = 'button';
   clear.className = 'chip recent-clear';
-  clear.textContent = 'Clear';
-  clear.title = 'Clear recent links';
-  clear.setAttribute('aria-label', 'Clear recent links');
+  clear.textContent = uiText('clear', 'Clear');
+  clear.title = uiText('clearRecentLinks', 'Clear recent links');
+  clear.setAttribute('aria-label', uiText('clearRecentLinks', 'Clear recent links'));
   clear.addEventListener('click', clearRecent);
   recentWrap.appendChild(clear);
 }
@@ -202,8 +205,8 @@ function mediaTile(item, index) {
   link.setAttribute('download', '');
   link.title =
     item.kind === 'video'
-      ? `Download video ${index + 1}`
-      : `Download photo ${index + 1}`;
+      ? uiText('downloadVideoN', `Download video ${index + 1}`, { n: index + 1 })
+      : uiText('downloadPhotoN', `Download photo ${index + 1}`, { n: index + 1 });
 
   if (item.kind === 'video') {
     link.classList.add('gallery-video', 'loaded');
@@ -259,7 +262,7 @@ function renderVideoPreview(url, cover) {
     'error',
     () =>
       toast(
-        'Preview failed to load — you can still try the download button.',
+        uiText('previewFailed', 'Preview failed to load — you can still try the download button.'),
         4200
       ),
     { once: true }
@@ -284,7 +287,7 @@ function renderPreview(data) {
     link.className = 'preview-image-link';
     link.href = single.download;
     link.setAttribute('download', '');
-    link.title = 'Download image';
+    link.title = uiText('downloadImage', 'Download image');
 
     const img = document.createElement('img');
     img.className = 'preview-image';
@@ -296,7 +299,7 @@ function renderPreview(data) {
       'error',
       () =>
         toast(
-          'Preview failed to load — you can still try the download button.',
+          uiText('previewFailed', 'Preview failed to load — you can still try the download button.'),
           4200
         ),
       { once: true }
@@ -324,7 +327,7 @@ function renderPreview(data) {
 
   const empty = document.createElement('p');
   empty.className = 'preview-empty';
-  empty.textContent = 'No playable media was found for this link.';
+  empty.textContent = uiText('noPlayableLink', 'No playable media was found for this link.');
   preview.appendChild(empty);
 }
 
@@ -424,11 +427,11 @@ function render(data) {
       dlAudio.title = data.audio.title
         ? `Audio: ${data.audio.title}`
         : hasMp3
-          ? 'Download MP3 audio'
-          : 'Download audio';
+          ? uiText('downloadMp3Audio', 'Download MP3 audio')
+          : uiText('downloadAudio', 'Download audio');
       const audioLabel = dlAudio.querySelector('span');
       const audioBadge = dlAudio.querySelector('em');
-      if (audioLabel) audioLabel.textContent = hasMp3 ? 'Download MP3' : 'Download audio';
+      if (audioLabel) audioLabel.textContent = hasMp3 ? uiText('downloadMp3', 'Download MP3') : uiText('downloadAudio', 'Download audio');
       if (audioBadge) audioBadge.textContent = hasMp3 ? 'MP3' : 'AUDIO';
     } else {
       dlAudio.hidden = true;
@@ -452,11 +455,11 @@ async function go(raw) {
   const value = String(raw || '').trim();
   if (!value) {
     urlInput.focus();
-    showError(`Paste a ${config.label} link.`);
+    showError(uiText('pastePlatformLink', `Paste a ${config.label} link.`, { label: config.label }));
     return;
   }
   if (!config.endpoint) {
-    toast('This downloader is not configured correctly.');
+    toast(uiText('notConfigured', 'This downloader is not configured correctly.'));
     return;
   }
 
@@ -486,14 +489,14 @@ async function go(raw) {
     }
 
     if (!data) {
-      throw new Error('The server gave an unexpected response. Please try again.');
+      throw new Error(uiText('serverUnexpected', 'The server gave an unexpected response. Please try again.'));
     }
     if (!response.ok || !data.ok) {
       throw new Error(
       (typeof data.error === 'string' && data.error) ||
         (data.error && data.error.message) ||
         data.message ||
-        'Could not fetch this video.'
+        uiText('couldNotFetchVideo', 'Could not fetch this video.')
     );
     }
 
@@ -506,7 +509,7 @@ async function go(raw) {
     result.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) {
     if (error.name === 'AbortError') return;
-    const message = error.message || 'Something went wrong. Please try again.';
+    const message = error.message || uiText('genericError', 'Something went wrong. Please try again.');
     // One inline message under the input; no duplicate toast and no forced
     // scroll away from the box.
     showError(message);
@@ -537,14 +540,14 @@ urlInput.addEventListener('input', () => {
 pasteBtn.addEventListener('click', async () => {
   if (!navigator.clipboard || !navigator.clipboard.readText) {
     urlInput.focus();
-    toast('Clipboard is not available — press Ctrl+V to paste.');
+    toast(uiText('clipboardUnavailable', 'Clipboard is not available — press Ctrl+V to paste.'));
     return;
   }
   try {
     const text = (await navigator.clipboard.readText()).trim();
     if (!text) {
       urlInput.focus();
-      toast('Your clipboard is empty.');
+      toast(uiText('clipboardEmpty', 'Your clipboard is empty.'));
       return;
     }
     urlInput.value = text;
@@ -552,7 +555,7 @@ pasteBtn.addEventListener('click', async () => {
     go(text);
   } catch {
     urlInput.focus();
-    toast('Clipboard access was blocked — press Ctrl+V to paste.');
+    toast(uiText('clipboardBlocked', 'Clipboard access was blocked — press Ctrl+V to paste.'));
   }
 });
 

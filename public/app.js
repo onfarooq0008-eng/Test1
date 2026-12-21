@@ -2,6 +2,9 @@
 
 const $ = (selector, root = document) => root.querySelector(selector);
 
+const uiText = (key, fallback, values) =>
+  typeof window.fmdT === 'function' ? window.fmdT(key, fallback, values) : fallback;
+
 const form = $('#form');
 const urlInput = $('#url');
 const pasteBtn = $('#pasteBtn');
@@ -31,7 +34,7 @@ const PLATFORM_LABELS = {
 };
 
 const SUPPORTED_LINK_MESSAGE =
-  'That link isn\'t supported. Paste a TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X or RedNote link.';
+  uiText('unsupportedLink', 'That link isn\'t supported. Paste a TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X or RedNote link.');
 
 const RECENT_KEY = 'fastmediadl:recent';
 const LEGACY_RECENT_KEY = RECENT_KEY.replace('fastmediadl:', 'tokgrab:');
@@ -71,7 +74,7 @@ function formatDate(timestamp) {
   if (!timestamp) return '';
   const date = new Date(Number(timestamp) * 1000);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(document.documentElement.lang || undefined, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -88,7 +91,7 @@ function toast(message, duration = 3400) {
 function setLoading(loading) {
   submitBtn.disabled = loading;
   submitBtn.classList.toggle('loading', loading);
-  submitLabel.textContent = loading ? 'Fetching…' : 'Download';
+  submitLabel.textContent = loading ? uiText('fetchingEllipsis', 'Fetching…') : uiText('download', 'Download');
 }
 
 function showError(message) {
@@ -158,7 +161,7 @@ function renderRecent() {
 
   const label = document.createElement('span');
   label.className = 'recent-label';
-  label.textContent = 'Recent:';
+  label.textContent = uiText('recent', 'Recent:');
   recentWrap.appendChild(label);
 
   for (const item of items) {
@@ -179,9 +182,9 @@ function renderRecent() {
   const clear = document.createElement('button');
   clear.type = 'button';
   clear.className = 'chip recent-clear';
-  clear.textContent = 'Clear';
-  clear.title = 'Clear recent links';
-  clear.setAttribute('aria-label', 'Clear recent links');
+  clear.textContent = uiText('clear', 'Clear');
+  clear.title = uiText('clearRecentLinks', 'Clear recent links');
+  clear.setAttribute('aria-label', uiText('clearRecentLinks', 'Clear recent links'));
   clear.addEventListener('click', clearRecent);
   recentWrap.appendChild(clear);
 }
@@ -208,8 +211,8 @@ function mediaTile(image, index) {
   link.setAttribute('download', '');
   link.title =
     image.kind === 'video'
-      ? `Download video ${index + 1}`
-      : `Download photo ${index + 1}`;
+      ? uiText('downloadVideoN', `Download video ${index + 1}`, { n: index + 1 })
+      : uiText('downloadPhotoN', `Download photo ${index + 1}`, { n: index + 1 });
 
   if (image.kind === 'video') {
     link.classList.add('gallery-video', 'loaded');
@@ -263,7 +266,7 @@ function renderVideoPreview(url, cover) {
   video.src = url;
   video.addEventListener(
     'error',
-    () => toast('Preview failed to load — you can still try the download button.', 4200),
+    () => toast(uiText('previewFailed', 'Preview failed to load — you can still try the download button.'), 4200),
     { once: true }
   );
   preview.appendChild(video);
@@ -286,7 +289,7 @@ function renderPreview(data) {
     link.className = 'preview-image-link';
     link.href = single.download;
     link.setAttribute('download', '');
-    link.title = 'Download image';
+    link.title = uiText('downloadImage', 'Download image');
 
     const img = document.createElement('img');
     img.className = 'preview-image';
@@ -296,7 +299,7 @@ function renderPreview(data) {
     img.fetchPriority = 'high';
     img.addEventListener(
       'error',
-      () => toast('Preview failed to load — you can still try the download button.', 4200),
+      () => toast(uiText('previewFailed', 'Preview failed to load — you can still try the download button.'), 4200),
       { once: true }
     );
     link.appendChild(img);
@@ -322,7 +325,7 @@ function renderPreview(data) {
 
   const empty = document.createElement('p');
   empty.className = 'preview-empty';
-  empty.textContent = 'No playable media was found for this post.';
+  empty.textContent = uiText('noPlayablePost', 'No playable media was found for this post.');
   preview.appendChild(empty);
 }
 
@@ -351,10 +354,10 @@ function render(data) {
   const platformKey = String(data.source || data.platform || '').toLowerCase();
   const platformLabel = PLATFORM_LABELS[platformKey] || '';
   $('#resNickname').textContent =
-    data.author.nickname || (platformLabel ? `${platformLabel} creator` : 'Creator');
+    data.author.nickname || (platformLabel ? uiText('platformCreator', '{platform} creator', { platform: platformLabel }) : uiText('creator', 'Creator'));
   $('#resUsername').textContent = data.author.username ? `@${data.author.username}` : '';
   $('#resBadge').textContent =
-    platformKey === 'tiktok' ? 'No watermark' : platformLabel || 'Ready';
+    platformKey === 'tiktok' ? uiText('noWatermark', 'No watermark') : platformLabel || uiText('ready', 'Ready');
 
   const title = $('#resTitle');
   title.textContent = data.title || '';
@@ -390,7 +393,7 @@ function render(data) {
     dlVideo.hidden = false;
     dlVideo.href = primary.download;
     dlVideo.setAttribute('download', '');
-    if (dlLabel) dlLabel.textContent = primaryKind === 'photo' ? 'Download photo' : 'Download video';
+    if (dlLabel) dlLabel.textContent = primaryKind === 'photo' ? uiText('downloadPhotoPlain', 'Download photo') : uiText('downloadVideo', 'Download video');
     if (dlBadge) dlBadge.textContent = primaryKind === 'photo' ? 'JPG' : 'MP4';
   } else {
     dlVideo.hidden = true;
@@ -408,9 +411,9 @@ function render(data) {
     dlAudio.title = data.audio.title
       ? `Audio: ${data.audio.title}`
       : hasMp3
-        ? 'Download MP3 audio'
-        : 'Download audio';
-    if (audioLabel) audioLabel.textContent = hasMp3 ? 'Download MP3' : 'Download audio';
+        ? uiText('downloadMp3Audio', 'Download MP3 audio')
+        : uiText('downloadAudio', 'Download audio');
+    if (audioLabel) audioLabel.textContent = hasMp3 ? uiText('downloadMp3', 'Download MP3') : uiText('downloadAudio', 'Download audio');
     if (audioBadge) audioBadge.textContent = hasMp3 ? 'MP3' : 'AUDIO';
   } else {
     dlAudio.hidden = true;
@@ -483,28 +486,28 @@ function describePastedLink(value) {
   if (platform === 'unknown') return '';
   const path = url.pathname.toLowerCase();
   if (platform === 'instagram') {
-    if (path.includes('/reel/') || path.includes('/reels/')) return 'Instagram Reel detected';
-    if (path.includes('/tv/')) return 'Instagram video detected';
-    if (path.includes('/p/')) return 'Instagram post detected';
-    return 'Instagram link detected';
+    if (path.includes('/reel/') || path.includes('/reels/')) return uiText('detectedInstagramReel', 'Instagram Reel detected');
+    if (path.includes('/tv/')) return uiText('detectedInstagramVideo', 'Instagram video detected');
+    if (path.includes('/p/')) return uiText('detectedInstagramPost', 'Instagram post detected');
+    return uiText('detectedInstagramLink', 'Instagram link detected');
   }
   if (platform === 'facebook') {
-    if (path.includes('/reel/')) return 'Facebook Reel detected';
-    if (path.includes('/video') || path.includes('/watch')) return 'Facebook video detected';
-    return 'Facebook link detected';
+    if (path.includes('/reel/')) return uiText('detectedFacebookReel', 'Facebook Reel detected');
+    if (path.includes('/video') || path.includes('/watch')) return uiText('detectedFacebookVideo', 'Facebook video detected');
+    return uiText('detectedFacebookLink', 'Facebook link detected');
   }
   if (platform === 'tiktok') {
-    if (path.includes('/photo/')) return 'TikTok photo post detected';
-    if (path.includes('/video/')) return 'TikTok video detected';
-    return 'TikTok link detected';
+    if (path.includes('/photo/')) return uiText('detectedTikTokPhoto', 'TikTok photo post detected');
+    if (path.includes('/video/')) return uiText('detectedTikTokVideo', 'TikTok video detected');
+    return uiText('detectedTikTokLink', 'TikTok link detected');
   }
-  if (platform === 'pinterest') return 'Pinterest pin detected';
-  if (platform === 'threads') return 'Threads post detected';
-  if (platform === 'vk') return 'VK video detected';
-  if (platform === 'vimeo') return 'Vimeo video detected';
-  if (platform === 'dailymotion') return 'Dailymotion video detected';
-  if (platform === 'x') return 'X post detected';
-  if (platform === 'rednote') return 'RedNote note detected';
+  if (platform === 'pinterest') return uiText('detectedPinterestPin', 'Pinterest pin detected');
+  if (platform === 'threads') return uiText('detectedThreadsPost', 'Threads post detected');
+  if (platform === 'vk') return uiText('detectedVkVideo', 'VK video detected');
+  if (platform === 'vimeo') return uiText('detectedVimeoVideo', 'Vimeo video detected');
+  if (platform === 'dailymotion') return uiText('detectedDailymotionVideo', 'Dailymotion video detected');
+  if (platform === 'x') return uiText('detectedXPost', 'X post detected');
+  if (platform === 'rednote') return uiText('detectedRedNote', 'RedNote note detected');
   return '';
 }
 
@@ -524,7 +527,7 @@ async function go(raw) {
   const value = String(raw || '').trim();
   if (!value) {
     urlInput.focus();
-    showError('Paste a supported link first.');
+    showError(uiText('pasteFirst', 'Paste a supported link first.'));
     return;
   }
 
@@ -564,7 +567,7 @@ async function go(raw) {
       data = null;
     }
 
-    if (!data) throw new Error('The server gave an unexpected response. Please try again.');
+    if (!data) throw new Error(uiText('serverUnexpected', 'The server gave an unexpected response. Please try again.'));
     if (!response.ok || !data.ok) {
       const message =
         typeof data.error === 'string'
@@ -588,7 +591,7 @@ async function go(raw) {
     if (error.name === 'AbortError') return;
     // One inline message under the input; no duplicate toast and no forced
     // scroll away from the box.
-    showError(error.message || 'Something went wrong. Please try again.');
+    showError(error.message || uiText('genericError', 'Something went wrong. Please try again.'));
     urlInput.focus({ preventScroll: true });
   } finally {
     if (controller === mine) {
@@ -617,14 +620,14 @@ urlInput.addEventListener('input', () => {
 pasteBtn.addEventListener('click', async () => {
   if (!navigator.clipboard || !navigator.clipboard.readText) {
     urlInput.focus();
-    toast('Clipboard is not available — press Ctrl+V to paste.');
+    toast(uiText('clipboardUnavailable', 'Clipboard is not available — press Ctrl+V to paste.'));
     return;
   }
   try {
     const text = (await navigator.clipboard.readText()).trim();
     if (!text) {
       urlInput.focus();
-      toast('Your clipboard is empty.');
+      toast(uiText('clipboardEmpty', 'Your clipboard is empty.'));
       return;
     }
     urlInput.value = text;
@@ -633,7 +636,7 @@ pasteBtn.addEventListener('click', async () => {
     go(text);
   } catch {
     urlInput.focus();
-    toast('Clipboard access was blocked — press Ctrl+V to paste.');
+    toast(uiText('clipboardBlocked', 'Clipboard access was blocked — press Ctrl+V to paste.'));
   }
 });
 
@@ -697,7 +700,7 @@ copyBtn.addEventListener('click', async () => {
   if (!path) return;
 
   const ok = await copyText(new URL(path, location.origin).href);
-  toast(ok ? 'Direct download link copied.' : 'Could not copy — long-press the download button instead.');
+  toast(ok ? uiText('copiedLink', 'Direct download link copied.') : uiText('copyFailed', 'Could not copy — long-press the download button instead.'));
 });
 
 document.addEventListener('keydown', (event) => {

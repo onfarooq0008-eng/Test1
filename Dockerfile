@@ -42,6 +42,10 @@ RUN apk add --no-cache curl ca-certificates ffmpeg python3 py3-pip && \
 # writable layer (mount volumes for permanence).
 COPY --chown=node:node . ./
 
+# Writable spot for runtime blog posts when running as a read-only container
+# (docker-compose mounts the app-data volume here via BLOG_DATA_PATH).
+RUN mkdir -p /app/data && chown node:node /app/data
+
 # Run as the unprivileged user that ships with the official Node image.
 USER node
 

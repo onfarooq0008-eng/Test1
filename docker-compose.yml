@@ -73,6 +73,9 @@ services:
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
       ADMIN_SECRET: "${ADMIN_SECRET:-}"
       ADMIN_SETTINGS_PATH: "${ADMIN_SETTINGS_PATH:-}"
+      # Blog posts written in /ui. The app folder is read-only in this
+      # compose file, so store them on the app-data volume below.
+      BLOG_DATA_PATH: "${BLOG_DATA_PATH:-/app/data/blog-posts.json}"
       # Threads: OmniDL first, then free public API, then yt-dlp fallback.
       THREADS_API_ENABLED: "${THREADS_API_ENABLED:-true}"
       THREADS_API_URL: "${THREADS_API_URL:-}"
@@ -87,6 +90,7 @@ services:
     # on a volume.)
     volumes:
       - app-cookies:/app/cookies
+      - app-data:/app/data
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -106,3 +110,4 @@ services:
 
 volumes:
   app-cookies:
+  app-data:

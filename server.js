@@ -1034,6 +1034,15 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function escapeXml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -1116,6 +1125,1575 @@ function canonicalRedirectLocation({ method, pathname, search, host, publicOrigi
 
   if (trimmed !== path) return trimmed + query;
   return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Localization (English default + 9 translated languages)             */
+/* ------------------------------------------------------------------ */
+
+// English keeps the original URLs. The other languages live under a path
+// prefix (/es, /zh, /hi, /pt, /ar, /fr, /de, /ru, /id) and are rendered from
+// the same English templates
+// through the dictionary in locales.json (English source string -> localized
+// string). Mandarin uses the zh prefix with a zh-Hans language tag.
+const ENGLISH_LOCALE = {
+  code: 'en',
+  prefix: '',
+  lang: 'en',
+  ogLocale: 'en_US',
+  label: 'English',
+  short: 'EN',
+};
+const LOCALES = {
+  es: {
+    code: 'es',
+    prefix: '/es',
+    lang: 'es',
+    ogLocale: 'es_ES',
+    label: 'Español',
+    short: 'ES',
+  },
+  zh: {
+    code: 'zh',
+    prefix: '/zh',
+    lang: 'zh-Hans',
+    ogLocale: 'zh_CN',
+    label: '简体中文',
+    short: '中文',
+  },
+  hi: {
+    code: 'hi',
+    prefix: '/hi',
+    lang: 'hi',
+    ogLocale: 'hi_IN',
+    label: 'हिन्दी',
+    short: 'HI',
+  },
+  pt: {
+    code: 'pt',
+    prefix: '/pt',
+    lang: 'pt-BR',
+    ogLocale: 'pt_BR',
+    label: 'Português',
+    short: 'PT',
+  },
+  ar: {
+    code: 'ar',
+    prefix: '/ar',
+    lang: 'ar',
+    dir: 'rtl',
+    ogLocale: 'ar_EG',
+    label: 'العربية',
+    short: 'AR',
+  },
+  fr: {
+    code: 'fr',
+    prefix: '/fr',
+    lang: 'fr',
+    ogLocale: 'fr_FR',
+    label: 'Français',
+    short: 'FR',
+  },
+  de: {
+    code: 'de',
+    prefix: '/de',
+    lang: 'de',
+    ogLocale: 'de_DE',
+    label: 'Deutsch',
+    short: 'DE',
+  },
+  ru: {
+    code: 'ru',
+    prefix: '/ru',
+    lang: 'ru',
+    ogLocale: 'ru_RU',
+    label: 'Русский',
+    short: 'RU',
+  },
+  id: {
+    code: 'id',
+    prefix: '/id',
+    lang: 'id',
+    ogLocale: 'id_ID',
+    label: 'Bahasa Indonesia',
+    short: 'ID',
+  },
+};
+const ALL_LOCALES = [ENGLISH_LOCALE, ...Object.values(LOCALES)];
+const LANGUAGE_WORDS = {
+  en: 'Language',
+  es: 'Idioma',
+  zh: '语言',
+  hi: 'भाषा',
+  pt: 'Idioma',
+  ar: 'اللغة',
+  fr: 'Langue',
+  de: 'Sprache',
+  ru: 'Язык',
+  id: 'Bahasa',
+};
+const LOCALIZABLE_PAGE_PATHS = new Set([
+  '/',
+  '/tiktok',
+  '/tiktok-mp3',
+  '/pinterest',
+  '/facebook',
+  '/threads',
+  '/instagram',
+  '/vk',
+  '/vimeo',
+  '/dailymotion',
+  '/x',
+  '/rednote',
+  '/about',
+  '/contact',
+  '/privacy',
+  '/terms',
+  '/dmca',
+]);
+const LOCALIZABLE_PAGE_FILES = new Map([
+  ['/', 'index.html'],
+  ['/tiktok', 'tiktok.html'],
+  ['/tiktok-mp3', 'tiktok-mp3.html'],
+  ['/pinterest', 'pinterest.html'],
+  ['/facebook', 'facebook.html'],
+  ['/threads', 'threads.html'],
+  ['/instagram', 'instagram.html'],
+  ['/vk', 'vk.html'],
+  ['/vimeo', 'vimeo.html'],
+  ['/dailymotion', 'dailymotion.html'],
+  ['/x', 'x.html'],
+  ['/rednote', 'rednote.html'],
+  ['/about', 'about.html'],
+  ['/contact', 'contact.html'],
+  ['/privacy', 'privacy.html'],
+  ['/terms', 'terms.html'],
+  ['/dmca', 'dmca.html'],
+  ['/ui', 'ui.html'],
+]);
+
+let LOCALE_STRINGS = {};
+try {
+  const parsedLocales = JSON.parse(
+    fs.readFileSync(path.join(__dirname, 'locales.json'), 'utf8')
+  );
+  for (const code of Object.keys(LOCALES)) {
+    if (parsedLocales && parsedLocales[code] && typeof parsedLocales[code] === 'object') {
+      LOCALE_STRINGS[code] = parsedLocales[code];
+    }
+  }
+} catch {
+  // Localized pages fall back to English copy if the dictionary is absent.
+}
+
+function localeMeta(code) {
+  return LOCALES[code] || ENGLISH_LOCALE;
+}
+
+const LOCALE_PREFIX_RE = new RegExp(`^/(${Object.keys(LOCALES).join('|')})(?=/|$)`);
+
+function parseLocalePath(pathname) {
+  const raw = String(pathname || '/');
+  const match = raw.match(LOCALE_PREFIX_RE);
+  if (!match) return { locale: 'en', prefix: '', basePath: raw || '/' };
+  const rest = raw.slice(match[0].length);
+  return { locale: match[1], prefix: match[0], basePath: rest || '/' };
+}
+
+function localizedPath(locale, basePath) {
+  const meta = localeMeta(locale);
+  let base = String(basePath || '/');
+  if (!base.startsWith('/')) base = `/${base}`;
+  base = base.replace(/\/+$/, '') || '/';
+  if (meta.code === 'en') return base;
+  return meta.prefix + (base === '/' ? '' : base);
+}
+
+function getLocaleInfo(requestUrl, localeOverride) {
+  const rawPath = requestUrl ? requestUrl.pathname : '/';
+  const parsed = parseLocalePath(rawPath);
+  const locale = localeOverride && LOCALES[localeOverride] ? localeOverride : parsed.locale;
+  return {
+    locale,
+    prefix: localeMeta(locale).prefix,
+    basePath: parsed.basePath || '/',
+    meta: localeMeta(locale),
+  };
+}
+
+function normalizeI18nText(value) {
+  return String(value ?? '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&rsquo;|&#8217;/g, '’')
+    .replace(/&lsquo;|&#8216;/g, '‘')
+    .replace(/&ldquo;|&#8220;/g, '“')
+    .replace(/&rdquo;|&#8221;/g, '”')
+    .replace(/&mdash;|&#8212;/g, '—')
+    .replace(/&ndash;|&#8211;/g, '–')
+    .replace(/&hellip;|&#8230;/g, '…')
+    .replace(/&times;/g, '×')
+    .replace(/&copy;/g, '©')
+    .replace(/&#(\d+);/g, (_, n) => {
+      const code = Number(n);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function localeText(locale, value) {
+  const source = String(value ?? '');
+  if (!locale || locale === 'en' || !LOCALES[locale]) return source;
+  const key = normalizeI18nText(source);
+  const translated = LOCALE_STRINGS[locale] && LOCALE_STRINGS[locale][key];
+  return translated || source;
+}
+
+function escapeHtmlText(value) {
+  return escapeHtml(value);
+}
+
+function isLocalizableBasePath(basePath) {
+  const base = String(basePath || '/').replace(/\/+$/, '') || '/';
+  return (
+    LOCALIZABLE_PAGE_PATHS.has(base) ||
+    base === '/blog' ||
+    /^\/blog\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(base)
+  );
+}
+
+function translateHtmlAttributes(tag, locale) {
+  const metaMatch = tag.match(/^<meta\s/i);
+  if (metaMatch) {
+    const nameMatch = tag.match(/\s(?:name|property)="([^"]+)"/i);
+    const metaName = nameMatch ? nameMatch[1].toLowerCase() : '';
+    if (
+      ['description', 'author', 'og:title', 'og:description', 'og:image:alt', 'twitter:title', 'twitter:description', 'twitter:image:alt'].includes(metaName) &&
+      /\scontent="[^"]*"/i.test(tag)
+    ) {
+      return tag.replace(/\scontent="([^"]*)"/i, (whole, value) => {
+        const translated = localeText(locale, value);
+        return translated === value ? whole : ` content="${escapeHtml(translated)}"`;
+      });
+    }
+    if (metaName === 'og:locale') return tag;
+  }
+  const attrRe = /\s(placeholder|aria-label|title|alt|data-label|data-badge|data-nickname|data-type-label|data-placeholder)="([^"]*)"/gi;
+  return tag.replace(attrRe, (whole, name, value) => {
+    const translated = localeText(locale, value);
+    return translated === value ? whole : ` ${name}="${escapeHtml(translated)}"`;
+  });
+}
+
+function translateHtmlSegment(segment, locale) {
+  return String(segment)
+    .split(/(<[^>]+>)/g)
+    .map((part) => {
+      if (!part) return part;
+      if (part.startsWith('<')) return translateHtmlAttributes(part, locale);
+      const match = part.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      if (!match || !match[2]) return part;
+      const translated = localeText(locale, match[2]);
+      if (translated === match[2]) return part;
+      return `${match[1]}${escapeHtmlText(normalizeI18nText(translated))}${match[3]}`;
+    })
+    .join('');
+}
+
+function translateHtmlText(html, locale) {
+  if (!locale || locale === 'en') return String(html);
+  const protectedRe = /<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<!--[\s\S]*?-->/gi;
+  let out = '';
+  let last = 0;
+  let match;
+  while ((match = protectedRe.exec(String(html)))) {
+    out += translateHtmlSegment(String(html).slice(last, match.index), locale);
+    out += match[0];
+    last = match.index + match[0].length;
+  }
+  out += translateHtmlSegment(String(html).slice(last), locale);
+  return out;
+}
+
+function translateJsonLdValue(node, key, locale) {
+  if (typeof node === 'string') {
+    if (key === 'inLanguage') return localeMeta(locale).lang;
+    if (
+      ['@context', '@type', '@id', 'url', 'priceCurrency', 'applicationCategory', 'operatingSystem', 'browserRequirements', 'itemListOrder', 'contactType'].includes(key) ||
+      /^(https?:|\/|__SITE)/.test(node)
+    ) {
+      return node;
+    }
+    return localeText(locale, node);
+  }
+  if (Array.isArray(node)) return node.map((item) => translateJsonLdValue(item, key, locale));
+  if (node && typeof node === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(node)) out[k] = translateJsonLdValue(v, k, locale);
+    return out;
+  }
+  return node;
+}
+
+function translateJsonLd(html, locale) {
+  if (!locale || locale === 'en') return String(html);
+  return String(html).replace(
+    /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g,
+    (whole, json) => {
+      try {
+        const data = JSON.parse(json);
+        const translated = translateJsonLdValue(data, '', locale);
+        return (
+          '<script type="application/ld+json">' +
+          JSON.stringify(translated).replace(/</g, '\\u003c') +
+          '</script>'
+        );
+      } catch {
+        return whole;
+      }
+    }
+  );
+}
+
+function stripHtmlText(value) {
+  return normalizeI18nText(
+    String(value || '').replace(/<[^>]+>/g, ' ')
+  );
+}
+
+function syncFaqJsonLd(html) {
+  const section = String(html).match(/<section class="faq"[^>]*>[\s\S]*?<\/section>/);
+  if (!section) return html;
+  const visible = [
+    ...section[0].matchAll(
+      /<details>\s*<summary>([\s\S]*?)<\/summary>\s*<p>([\s\S]*?)<\/p>\s*<\/details>/g
+    ),
+  ].map((m) => ({ q: stripHtmlText(m[1]), a: stripHtmlText(m[2]) }));
+  if (!visible.length) return html;
+  return String(html).replace(
+    /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g,
+    (whole, json) => {
+      try {
+        const data = JSON.parse(json);
+        const graph = Array.isArray(data['@graph']) ? data['@graph'] : [data];
+        const faq = graph.find((node) => node && node['@type'] === 'FAQPage');
+        if (!faq) return whole;
+        faq.mainEntity = visible.map((item) => ({
+          '@type': 'Question',
+          name: item.q,
+          acceptedAnswer: { '@type': 'Answer', text: item.a },
+        }));
+        return (
+          '<script type="application/ld+json">' +
+          JSON.stringify(data).replace(/</g, '\\u003c') +
+          '</script>'
+        );
+      } catch {
+        return whole;
+      }
+    }
+  );
+}
+
+function rewriteLocalizedLinks(html, locale) {
+  if (!locale || locale === 'en') return String(html);
+  const prefix = localeMeta(locale).prefix;
+  return String(html).replace(/\b(href|action)="(\/[^"]*)"/g, (whole, attr, url) => {
+    const hashIndex = url.indexOf('#');
+    const hash = hashIndex >= 0 ? url.slice(hashIndex) : '';
+    const beforeHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+    const queryIndex = beforeHash.indexOf('?');
+    const query = queryIndex >= 0 ? beforeHash.slice(queryIndex) : '';
+    const path = queryIndex >= 0 ? beforeHash.slice(0, queryIndex) : beforeHash;
+    if (!isLocalizableBasePath(path)) return whole;
+    const localized = prefix + (path === '/' ? '' : path.replace(/\/+$/, ''));
+    return `${attr}="${localized || '/'}${query}${hash}"`;
+  });
+}
+
+function languageSwitcherHtml(locale, basePath) {
+  const meta = localeMeta(locale);
+  const options = ALL_LOCALES;
+  const links = options
+    .map((option) => {
+      const current = option.code === meta.code;
+      if (current) {
+        return `          <span class="lang-current-option" lang="${option.lang}" aria-current="true">${escapeHtml(option.label)}</span>`;
+      }
+      return `          <a href="${escapeHtml(localizedPath(option.code, basePath))}" lang="${option.lang}" hreflang="${option.lang}">${escapeHtml(option.label)}</a>`;
+    })
+    .join('\n');
+  return (
+    '<details class="nav-drop lang-drop">\n' +
+    `        <summary class="nav-drop-toggle lang-toggle" aria-controls="lang-menu" aria-haspopup="true" aria-label="${escapeHtml(LANGUAGE_WORDS[meta.code] || LANGUAGE_WORDS.en)}">` +
+    '<svg class="lang-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z"/></svg>' +
+    `<span class="lang-current">${escapeHtml(meta.short)}</span>` +
+    '<svg class="nav-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>' +
+    '</summary>\n' +
+    '        <div class="nav-drop-panel lang-panel" id="lang-menu">\n' +
+    `          <p class="nav-drop-title">${escapeHtml(LANGUAGE_WORDS[meta.code] || LANGUAGE_WORDS.en)}</p>\n` +
+    `${links}\n` +
+    '        </div>\n' +
+    '      </details>'
+  );
+}
+
+function insertLanguageSwitcher(html, locale, basePath) {
+  const source = String(html);
+  if (source.includes('lang-drop') || !source.includes('nav-links')) return source;
+  const switcher = languageSwitcherHtml(locale, basePath);
+  const blogNavRe = /<a class="nav-section" href="[^"]*\/blog"[^>]*>[\s\S]*?<\/a>/;
+  if (blogNavRe.test(source)) {
+    return source.replace(blogNavRe, (match) => `${match}\n      ${switcher}`);
+  }
+  const navClose = source.indexOf('</nav>');
+  if (navClose < 0) return source;
+  return source.slice(0, navClose) + `      ${switcher}\n    ` + source.slice(navClose);
+}
+
+function localizeHtml(html, req, requestUrl, localeOverride) {
+  const info = getLocaleInfo(requestUrl, localeOverride);
+  const { locale, basePath } = info;
+  const meta = info.meta;
+  let out = String(html);
+  out = out.replace(
+    /<html lang="[^"]*"/i,
+    `<html lang="${meta.lang}"${meta.dir === 'rtl' ? ' dir="rtl"' : ''}`
+  );
+  const origin = requestOrigin(req);
+  const canonical = `${origin}${localizedPath(locale, basePath === '/404' ? '/' : basePath)}`;
+  out = out
+    .replace(/<link rel="canonical" href="[^"]+">/i, `<link rel="canonical" href="${escapeHtml(canonical)}">`)
+    .replace(
+      /(<meta property="og:url" content=")[^"]+(")/i,
+      `$1${escapeHtml(canonical)}$2`
+    )
+    .replace(
+      /<meta property="og:locale" content="[^"]*">/i,
+      `<meta property="og:locale" content="${meta.ogLocale}">`
+    );
+  if (locale !== 'en') {
+    out = translateJsonLd(out, locale);
+    out = translateHtmlText(out, locale);
+    out = rewriteLocalizedLinks(out, locale);
+    out = out.replace(
+      /(href="https?:\/\/[^"/]+)(\/blog\/feed\.xml)/g,
+      `$1${meta.prefix}$2`
+    );
+  }
+  out = syncFaqJsonLd(out);
+  const switchBase =
+    basePath === '/404'
+      ? '/'
+      : isLocalizableBasePath(basePath)
+        ? basePath.replace(/\/+$/, '') || '/'
+        : null;
+  if (switchBase && basePath !== '/ui') {
+    out = insertLanguageSwitcher(out, locale, switchBase);
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Blog: runtime posts, Markdown subset, pages, feed and admin API     */
+/* ------------------------------------------------------------------ */
+
+// Blog posts live in blog-posts.json next to server.js (override with
+// BLOG_DATA_PATH). Until the admin panel saves something, the tracked
+// blog-seed.json drives the blog. Once the runtime file exists it wins —
+// even when it holds an empty list — so edits and deletions stick.
+const VIEWS_DIR = path.join(__dirname, 'views');
+const BLOG_SEED_PATH = path.join(__dirname, 'blog-seed.json');
+const BLOG_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const BLOG_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+// Tool pages a post can link to from its "Save it" box (canonical order).
+const BLOG_TOOL_LINKS = new Map([
+  ['/tiktok', 'TikTok video downloader'],
+  ['/tiktok-mp3', 'TikTok MP3 downloader'],
+  ['/instagram', 'Instagram downloader'],
+  ['/facebook', 'Facebook video downloader'],
+  ['/pinterest', 'Pinterest downloader'],
+  ['/threads', 'Threads downloader'],
+  ['/vk', 'VK video downloader'],
+  ['/vimeo', 'Vimeo video downloader'],
+  ['/dailymotion', 'Dailymotion downloader'],
+  ['/x', 'X (Twitter) video downloader'],
+  ['/rednote', 'RedNote downloader'],
+]);
+const BLOG_INDEX_TITLE = 'FastMediaDL Blog - Social Media Download Guides';
+const BLOG_INDEX_DESCRIPTION =
+  'Step-by-step guides for saving videos, photos, audio and MP3 from TikTok, Instagram, Facebook, Pinterest, X and more — free, no app, no login.';
+const BLOG_INDEX_KEYWORDS =
+  'social media download guides, how to download videos from social media, tiktok video downloader guide, tiktok to mp3 guide, download instagram reels guide, facebook video download guide, pinterest video download guide, x twitter video download guide, video downloader safety and legal guide, fastmediadl blog';
+const BLOG_FEED_DESCRIPTION =
+  'Practical guides for downloading videos, photos and audio from social media.';
+
+function blogDataPath() {
+  return (
+    String(process.env.BLOG_DATA_PATH || '').trim() ||
+    path.join(__dirname, 'blog-posts.json')
+  );
+}
+
+function blogToday() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function cleanBlogText(value, max) {
+  const text = String(value ?? '').trim();
+  return max && text.length > max ? text.slice(0, max).trim() : text;
+}
+
+function normalizeBlogDate(value, fallback) {
+  const text = String(value ?? '').trim();
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    const iso = `${match[1]}-${match[2]}-${match[3]}`;
+    const date = new Date(`${iso}T00:00:00Z`);
+    if (!Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === iso) {
+      return iso;
+    }
+  }
+  if (text) {
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+  }
+  return fallback;
+}
+
+function blogTimestamp(date) {
+  const value = Date.parse(`${date}T00:00:00Z`);
+  return Number.isNaN(value) ? 0 : value;
+}
+
+function formatBlogDate(date, locale) {
+  const match = String(date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return String(date || '');
+  if (locale && locale !== 'en' && LOCALES[locale]) {
+    try {
+      return new Intl.DateTimeFormat(localeMeta(locale).lang, {
+        timeZone: 'UTC',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      }).format(new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00Z`));
+    } catch {
+      /* fall through to the English format */
+    }
+  }
+  const month = BLOG_MONTHS[Number(match[2]) - 1];
+  if (!month) return String(date || '');
+  return `${month} ${Number(match[3])}, ${match[1]}`;
+}
+
+function blogReadText(minutes, locale) {
+  const value = Math.max(1, Number(minutes) || 1);
+  if (locale === 'es' || locale === 'pt') return `${value} min de lectura`;
+  if (locale === 'zh') return `${value} 分钟阅读`;
+  if (locale === 'hi') return `${value} मिनट में पढ़ें`;
+  if (locale === 'ar') return `قراءة ${value} دقائق`;
+  if (locale === 'fr') return `${value} min de lecture`;
+  if (locale === 'de') return `${value} Minuten Lesezeit`;
+  if (locale === 'ru') return `${value} мин. чтения`;
+  if (locale === 'id') return `${value} menit membaca`;
+  return `${value} min read`;
+}
+
+function slugifyBlogTitle(value) {
+  return String(value || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 90)
+    .replace(/-+$/g, '');
+}
+
+// Plain-text projection of a post body: used for word counts, read time
+// and auto-generated excerpts when the editor leaves those fields empty.
+function blogPlainText(markdown) {
+  return String(markdown || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(#{1,6}|>)\s*/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/gm, ' ')
+    .replace(/\|/g, ' ')
+    .replace(/[*_~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function blogTruncate(value, max) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  const base = lastSpace > max * 0.5 ? cut.slice(0, lastSpace) : cut;
+  return base.replace(/[\s.,;:!?–—-]+$/, '') + '…';
+}
+
+function blogWordCount(content) {
+  const text = blogPlainText(content);
+  return text ? text.split(/\s+/).filter(Boolean).length : 0;
+}
+
+function blogReadMinutes(content) {
+  return Math.max(1, Math.round(blogWordCount(content) / 200));
+}
+
+function asBlogStringList(value, limit) {
+  const list = Array.isArray(value) ? value : String(value ?? '').split(/[\n,]+/);
+  const out = [];
+  for (const item of list) {
+    const text = cleanBlogText(item, 80);
+    if (text && !out.includes(text)) out.push(text);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function normalizeStoredPost(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+  const slug = cleanBlogText(item.slug, 120).toLowerCase();
+  const title = cleanBlogText(item.title, 160);
+  const content = String(item.content ?? '').replace(/\r\n?/g, '\n').trim();
+  if (!BLOG_SLUG_RE.test(slug) || !title || !content) return null;
+  const today = blogToday();
+  const publishedAt = normalizeBlogDate(item.publishedAt, today);
+  const updatedAt = normalizeBlogDate(item.updatedAt, publishedAt);
+  const tags = asBlogStringList(item.tags, 12);
+  const toolLinks = asBlogStringList(item.toolLinks || item.tools, 12).filter((link) =>
+    BLOG_TOOL_LINKS.has(link)
+  );
+  const faqs = (Array.isArray(item.faqs) ? item.faqs : [])
+    .map((faq) => ({
+      q: cleanBlogText(faq && faq.q, 240),
+      a: cleanBlogText(faq && faq.a, 1600),
+    }))
+    .filter((faq) => faq.q && faq.a)
+    .slice(0, 12);
+  const keywords = Array.isArray(item.keywords)
+    ? asBlogStringList(item.keywords, 60).join(', ')
+    : cleanBlogText(item.keywords, 1200);
+  const excerpt = cleanBlogText(item.excerpt, 400) || blogTruncate(blogPlainText(content), 200);
+  const description = cleanBlogText(item.description, 320) || blogTruncate(excerpt, 160);
+  return {
+    id: cleanBlogText(item.id, 80) || `post-${slug}`,
+    slug,
+    title,
+    seoTitle: cleanBlogText(item.seoTitle, 80),
+    description,
+    excerpt,
+    author: cleanBlogText(item.author, 80) || 'FastMediaDL Team',
+    publishedAt,
+    updatedAt,
+    category: cleanBlogText(item.category, 60) || 'Guides',
+    tags,
+    keywords,
+    toolLinks,
+    content,
+    faqs,
+    status: item.status === 'draft' ? 'draft' : 'published',
+  };
+}
+
+function dedupeBlogPosts(posts) {
+  const seenIds = new Set();
+  const seenSlugs = new Set();
+  const out = [];
+  for (const post of posts) {
+    if (seenIds.has(post.id) || seenSlugs.has(post.slug)) continue;
+    seenIds.add(post.id);
+    seenSlugs.add(post.slug);
+    out.push(post);
+  }
+  return out;
+}
+
+function readBlogFile(file) {
+  let raw;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    if (error && error.code !== 'ENOENT') {
+      console.warn(`[blog] cannot read ${path.basename(file)}: ${error.message}`);
+    }
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && Array.isArray(parsed.posts)
+        ? parsed.posts
+        : null;
+    if (list) {
+      return {
+        posts: dedupeBlogPosts(list.map(normalizeStoredPost).filter(Boolean)),
+      };
+    }
+    console.warn(`[blog] ${path.basename(file)} has no posts array; ignoring it`);
+  } catch (error) {
+    console.warn(`[blog] cannot parse ${path.basename(file)}: ${error.message}`);
+  }
+  return null;
+}
+
+// Set only when the last save could not reach disk (read-only app dir):
+// keeps the new posts live in memory and mirrored to tmpfs.
+let blogFallbackPosts = null;
+let blogFallbackPath = '';
+
+function loadBlogPosts() {
+  const runtimePath = blogDataPath();
+  if (blogFallbackPosts && blogFallbackPath === runtimePath) return blogFallbackPosts;
+  const runtime = readBlogFile(runtimePath);
+  if (runtime) return runtime.posts;
+  const seed = readBlogFile(BLOG_SEED_PATH);
+  if (seed) return seed.posts;
+  return [];
+}
+
+function storeBlogPosts(posts) {
+  const runtimePath = blogDataPath();
+  const payload = JSON.stringify({ version: 1, posts }, null, 2) + '\n';
+  let tmpPath = '';
+  try {
+    fs.mkdirSync(path.dirname(runtimePath), { recursive: true });
+    tmpPath = `${runtimePath}.tmp-${process.pid}-${Date.now()}-${crypto
+      .randomBytes(4)
+      .toString('hex')}`;
+    fs.writeFileSync(tmpPath, payload, { mode: 0o600 });
+    let renameError = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        fs.renameSync(tmpPath, runtimePath);
+        renameError = null;
+        tmpPath = '';
+        break;
+      } catch (error) {
+        renameError = error;
+        const retryable =
+          process.platform === 'win32' &&
+          ['EPERM', 'EBUSY', 'EACCES'].includes(error && error.code);
+        if (!retryable) break;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (attempt + 1));
+      }
+    }
+    if (renameError) throw renameError;
+    blogFallbackPosts = null;
+    blogFallbackPath = '';
+    return { persisted: true, path: runtimePath };
+  } catch (error) {
+    if (tmpPath) {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        /* best effort cleanup */
+      }
+    }
+    blogFallbackPosts = posts;
+    blogFallbackPath = runtimePath;
+    try {
+      const fallback = path.join(YT_DLP_TEMP_DIR, 'fastmediadl-blog-posts.json');
+      fs.writeFileSync(fallback, payload, { mode: 0o600 });
+      console.warn(
+        `[blog] cannot write ${runtimePath} (${error.message}); saved to ${fallback} (lost on restart)`
+      );
+    } catch (fallbackError) {
+      console.warn(`[blog] cannot persist blog posts: ${fallbackError.message}`);
+    }
+    return { persisted: false, path: runtimePath };
+  }
+}
+
+function sortBlogPostsNewest(posts) {
+  return [...posts].sort((a, b) => {
+    const byPublished = blogTimestamp(b.publishedAt) - blogTimestamp(a.publishedAt);
+    if (byPublished) return byPublished;
+    const byUpdated = blogTimestamp(b.updatedAt) - blogTimestamp(a.updatedAt);
+    if (byUpdated) return byUpdated;
+    return a.title.localeCompare(b.title);
+  });
+}
+
+function publishedBlogPosts() {
+  return sortBlogPostsNewest(
+    loadBlogPosts().filter((post) => post.status === 'published')
+  );
+}
+
+function parseBlogTagsInput(value) {
+  const list = Array.isArray(value) ? value : String(value ?? '').split(',');
+  const out = [];
+  for (const raw of list) {
+    const tag = String(raw ?? '').trim();
+    if (!tag) continue;
+    if (tag.length > 40) throw new ApiError(400, 'Tags must be 40 characters or fewer.');
+    if (!out.includes(tag)) out.push(tag);
+    if (out.length > 12) throw new ApiError(400, 'Use 12 tags or fewer.');
+  }
+  return out;
+}
+
+function parseBlogToolLinksInput(value) {
+  const list = Array.isArray(value) ? value : String(value ?? '').split(/[\n,]+/);
+  const out = [];
+  for (const raw of list) {
+    const link = String(raw ?? '').trim();
+    if (!link) continue;
+    const normalized = link.length > 1 ? link.replace(/\/+$/, '') : link;
+    if (!BLOG_TOOL_LINKS.has(normalized)) {
+      throw new ApiError(
+        400,
+        `Unknown tool link "${link}". Use one of: ${[...BLOG_TOOL_LINKS.keys()].join(', ')}.`
+      );
+    }
+    if (!out.includes(normalized)) out.push(normalized);
+  }
+  const order = [...BLOG_TOOL_LINKS.keys()];
+  out.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return out;
+}
+
+// Strict validation for posts coming from the admin panel. Throws ApiError
+// with a user-facing message; returns the normalized record ready to store.
+function normalizeBlogPostInput(input, existing, allPosts) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new ApiError(400, 'Missing post data.');
+  }
+  const title = String(input.title ?? '').trim();
+  if (!title) throw new ApiError(400, 'Title is required.');
+  if (title.length > 160) throw new ApiError(400, 'Title is too long (160 characters max).');
+
+  const content = String(input.content ?? '').replace(/\r\n?/g, '\n').trim();
+  if (!content) throw new ApiError(400, 'Content is required.');
+  if (content.length > 60000) {
+    throw new ApiError(400, 'Content is too long (60,000 characters max).');
+  }
+
+  let slug = String(input.slug ?? '').trim().toLowerCase();
+  if (!slug) slug = slugifyBlogTitle(title);
+  if (!slug) {
+    throw new ApiError(400, 'Add a slug using lowercase letters, numbers and hyphens.');
+  }
+  if (!BLOG_SLUG_RE.test(slug)) {
+    throw new ApiError(400, 'Slug must use lowercase letters, numbers and single hyphens.');
+  }
+  if (slug.length > 90) throw new ApiError(400, 'Slug is too long (90 characters max).');
+  const conflict = allPosts.find(
+    (post) => post.slug === slug && (!existing || post.id !== existing.id)
+  );
+  if (conflict) {
+    throw new ApiError(409, `Another post already uses the slug "${slug}".`);
+  }
+
+  const seoTitle = String(input.seoTitle ?? '').trim();
+  if (seoTitle.length > 80) {
+    throw new ApiError(400, 'SEO title is too long (80 characters max).');
+  }
+  const author = String(input.author ?? '').trim();
+  if (author.length > 80) throw new ApiError(400, 'Author is too long (80 characters max).');
+  const category = String(input.category ?? '').trim();
+  if (category.length > 60) {
+    throw new ApiError(400, 'Category is too long (60 characters max).');
+  }
+
+  const rawExcerpt = String(input.excerpt ?? '').trim();
+  const rawDescription = String(input.description ?? '').trim();
+  if (rawExcerpt.length > 400) {
+    throw new ApiError(400, 'Excerpt is too long (400 characters max).');
+  }
+  if (rawDescription.length > 320) {
+    throw new ApiError(400, 'Meta description is too long (320 characters max).');
+  }
+  const plain = blogPlainText(content);
+  if (!rawExcerpt && !rawDescription && !plain) {
+    throw new ApiError(400, 'Add an excerpt or some readable content.');
+  }
+  const excerpt = rawExcerpt || blogTruncate(plain, 200);
+  const description =
+    rawDescription || (excerpt.length <= 160 ? excerpt : blogTruncate(excerpt, 160));
+
+  let keywords = '';
+  if (Array.isArray(input.keywords)) {
+    keywords = input.keywords
+      .map((item) => String(item ?? '').trim())
+      .filter(Boolean)
+      .join(', ');
+  } else {
+    keywords = String(input.keywords ?? '').trim();
+  }
+  if (keywords.length > 1200) {
+    throw new ApiError(400, 'SEO keywords are too long (1,200 characters max).');
+  }
+
+  const tags = parseBlogTagsInput(input.tags);
+  const toolLinks = parseBlogToolLinksInput(input.toolLinks ?? input.tools);
+
+  const rawFaqs = Array.isArray(input.faqs) ? input.faqs : [];
+  const faqs = [];
+  for (const raw of rawFaqs) {
+    if (!raw || typeof raw !== 'object') continue;
+    const q = String(raw.q ?? '').trim();
+    const a = String(raw.a ?? '').trim();
+    if (!q && !a) continue;
+    if (!q || !a) {
+      throw new ApiError(400, 'Each FAQ needs both a question and an answer.');
+    }
+    if (q.length > 240) throw new ApiError(400, 'FAQ questions must be 240 characters or fewer.');
+    if (a.length > 1600) throw new ApiError(400, 'FAQ answers must be 1,600 characters or fewer.');
+    if (faqs.length >= 12) throw new ApiError(400, 'Use 12 FAQs or fewer.');
+    faqs.push({ q, a });
+  }
+
+  const today = blogToday();
+  const publishedAt = normalizeBlogDate(
+    input.publishedAt,
+    existing ? existing.publishedAt : today
+  );
+  const rawUpdatedAt = String(input.updatedAt ?? '').trim();
+  // Saving an existing post refreshes its modified date unless the editor
+  // picked a different date explicitly.
+  const untouchedUpdatedAt =
+    existing && (!rawUpdatedAt || rawUpdatedAt === existing.updatedAt);
+  let updatedAt = untouchedUpdatedAt
+    ? today
+    : normalizeBlogDate(rawUpdatedAt, existing ? today : publishedAt || today);
+  if (blogTimestamp(updatedAt) < blogTimestamp(publishedAt)) updatedAt = publishedAt;
+
+  return {
+    id: existing ? existing.id : '',
+    slug,
+    title,
+    seoTitle,
+    description,
+    excerpt,
+    author: author || 'FastMediaDL Team',
+    publishedAt,
+    updatedAt,
+    category: category || 'Guides',
+    tags,
+    keywords,
+    toolLinks,
+    content,
+    faqs,
+    status: input.status === 'draft' ? 'draft' : 'published',
+  };
+}
+
+/* --- Safe Markdown subset ------------------------------------------- */
+/*
+ * Posts are written in a small, predictable Markdown subset. Everything is
+ * HTML-escaped before any formatting is applied, so raw HTML in a post is
+ * displayed as text, and links are limited to http(s) URLs and root-relative
+ * paths (no javascript:, data: or protocol-relative URLs).
+ */
+
+function renderBlogInline(raw) {
+  const escaped = escapeHtml(String(raw ?? ''));
+  return escaped
+    .split('`')
+    .map((segment, index) => {
+      if (index % 2 === 1) {
+        return segment ? `<code>${segment}</code>` : '`';
+      }
+      let text = segment.replace(
+        /\[([^\]]+)\]\(([^)\s]+)\)/g,
+        (match, label, href) => {
+          if (!/^(https?:\/\/|\/(?!\/))[^\s"'<>]*$/i.test(href)) return match;
+          const rel = /^https?:\/\//i.test(href) ? ' rel="noopener nofollow"' : '';
+          return `<a href="${href}"${rel}>${label}</a>`;
+        }
+      );
+      text = text.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>');
+      text = text.replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+      return text;
+    })
+    .join('');
+}
+
+function renderBlogMarkdown(raw) {
+  const lines = String(raw ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  const blockStart = (line) =>
+    /^\s*(#{2,3}\s+|[-*]\s+|\d+\.\s+|>\s?|```)/.test(line);
+  const isTableDivider = (line) =>
+    /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line);
+  const isTableStart = (index) =>
+    index + 1 < lines.length &&
+    lines[index].includes('|') &&
+    isTableDivider(lines[index + 1]);
+  const splitTableRow = (line) => {
+    let text = line.trim();
+    if (text.startsWith('|')) text = text.slice(1);
+    if (text.endsWith('|')) text = text.slice(0, -1);
+    return text.split('|').map((cell) => cell.trim());
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+    if (/^\s*```/.test(line)) {
+      const code = [];
+      i += 1;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) {
+        code.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      out.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
+      continue;
+    }
+    const heading = line.match(/^\s*(#{2,3})\s+(.+?)\s*#*\s*$/);
+    if (heading) {
+      const level = heading[1].length;
+      out.push(`<h${level}>${renderBlogInline(heading[2])}</h${level}>`);
+      i += 1;
+      continue;
+    }
+    if (isTableStart(i)) {
+      const header = splitTableRow(lines[i]);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        rows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+      const headHtml = header
+        .map((cell) => `<th scope="col">${renderBlogInline(cell)}</th>`)
+        .join('');
+      const bodyHtml = rows
+        .map((row) => {
+          const cells = header
+            .map((_, col) => `<td>${renderBlogInline(row[col] ?? '')}</td>`)
+            .join('');
+          return `<tr>${cells}</tr>`;
+        })
+        .join('\n');
+      out.push(
+        '<div class="table-wrap"><table>\n' +
+          `<thead><tr>${headHtml}</tr></thead>\n` +
+          `<tbody>\n${bodyHtml}\n</tbody>\n` +
+          '</table></div>'
+      );
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const quote = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        quote.push(lines[i].replace(/^\s*>\s?/, ''));
+        i += 1;
+      }
+      out.push(`<blockquote><p>${renderBlogInline(quote.join(' '))}</p></blockquote>`);
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*]\s+/, ''));
+        i += 1;
+      }
+      out.push(
+        `<ul>\n${items.map((item) => `  <li>${renderBlogInline(item)}</li>`).join('\n')}\n</ul>`
+      );
+      continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
+        i += 1;
+      }
+      out.push(
+        `<ol>\n${items.map((item) => `  <li>${renderBlogInline(item)}</li>`).join('\n')}\n</ol>`
+      );
+      continue;
+    }
+    const paragraph = [line.trim()];
+    i += 1;
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !blockStart(lines[i]) &&
+      !isTableStart(i)
+    ) {
+      paragraph.push(lines[i].trim());
+      i += 1;
+    }
+    out.push(`<p>${renderBlogInline(paragraph.join(' '))}</p>`);
+  }
+  return out.join('\n');
+}
+
+/* --- Blog HTML ------------------------------------------------------- */
+
+async function readBlogTemplate(name) {
+  return fsp.readFile(path.join(VIEWS_DIR, name), 'utf8');
+}
+
+function fillBlogTemplate(template, values) {
+  return String(template).replace(/\{\{([A-Z0-9_]+)\}\}/g, (match, key) =>
+    Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match
+  );
+}
+
+function relatedBlogPosts(post, publishedPosts, limit = 3) {
+  const others = publishedPosts.filter(
+    (item) => item.id !== post.id && item.slug !== post.slug
+  );
+  const scoreOf = (item) => {
+    let score = 0;
+    if (item.category && item.category === post.category) score += 2;
+    for (const tag of item.tags) {
+      if (post.tags.includes(tag)) score += 1;
+    }
+    return score;
+  };
+  return others
+    .map((item, index) => ({ item, index, score: scoreOf(item) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, limit)
+    .map((entry) => entry.item);
+}
+
+function blogCardHtml(post, locale = 'en') {
+  const url = `/blog/${post.slug}`;
+  const tags = post.tags
+    .slice(0, 3)
+    .map((tag) => `<span class="blog-tag">${escapeHtml(tag)}</span>`)
+    .join('');
+  return (
+    '<article class="blog-card">\n' +
+    '  <div class="blog-card-meta">' +
+    `<span class="blog-cat">${escapeHtml(post.category)}</span>` +
+    `<time datetime="${escapeHtml(post.publishedAt)}">${escapeHtml(formatBlogDate(post.publishedAt, locale))}</time>` +
+    `<span>${blogReadText(blogReadMinutes(post.content), locale)}</span>` +
+    '</div>\n' +
+    `  <h2><a href="${url}">${escapeHtml(post.title)}</a></h2>\n` +
+    `  <p class="blog-card-excerpt">${escapeHtml(post.excerpt)}</p>\n` +
+    '  <div class="blog-card-foot">\n' +
+    `    <span class="blog-author">By ${escapeHtml(post.author)}</span>\n` +
+    '    <span class="blog-read-more" aria-hidden="true">Read guide <span aria-hidden="true">→</span></span>\n' +
+    '  </div>\n' +
+    (tags ? `  <div class="blog-card-tags">${tags}</div>\n` : '') +
+    '</article>'
+  );
+}
+
+function renderBlogIndexMain(posts, locale = 'en') {
+  const body = posts.length
+    ? `<div class="blog-grid">\n${posts.map((post) => blogCardHtml(post, locale)).join('\n')}\n</div>`
+    : '<div class="blog-empty">\n  <p>New guides are on the way. In the meantime, try the <a href="/">free social media downloaders</a>.</p>\n</div>';
+  return [
+    '<section class="blog-hero" aria-labelledby="blog-title">',
+    '  <span class="eyebrow">FastMediaDL Blog</span>',
+    '  <h1 id="blog-title">Social media download guides, tips and how-tos</h1>',
+    '  <p class="blog-hero-sub">Practical, no-nonsense tutorials for saving public videos, photos and audio from TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote — free and without an app.</p>',
+    '</section>',
+    '<section class="blog-list" aria-labelledby="latest-title">',
+    '  <div class="section-head">',
+    '    <span class="eyebrow">Latest guides</span>',
+    '    <h2 id="latest-title">New on the blog</h2>',
+    '  </div>',
+    `  ${body}`,
+    '</section>',
+    '<section class="blog-cta" aria-labelledby="blog-cta-title">',
+    '  <h2 id="blog-cta-title">Ready to save a video?</h2>',
+    '  <p>Every FastMediaDL downloader is free, needs no login and runs right in your browser.</p>',
+    '  <div class="blog-cta-links">',
+    '    <a class="blog-cta-link" href="/tiktok">TikTok video downloader</a>',
+    '    <a class="blog-cta-link" href="/instagram">Instagram downloader</a>',
+    '    <a class="blog-cta-link" href="/tiktok-mp3">TikTok MP3 downloader</a>',
+    '    <a class="blog-cta-link" href="/">All 10 platforms</a>',
+    '  </div>',
+    '</section>',
+  ].join('\n');
+}
+
+function renderBlogPostMain(post, publishedPosts, preview, locale = 'en') {
+  const minutes = blogReadMinutes(post.content);
+  const updatedHtml =
+    post.updatedAt && post.updatedAt !== post.publishedAt
+      ? ` <span class="blog-meta-sep" aria-hidden="true">·</span> <span>Updated <time datetime="${escapeHtml(
+          post.updatedAt
+        )}">${escapeHtml(formatBlogDate(post.updatedAt, locale))}</time></span>`
+      : '';
+  const lines = [];
+  if (preview) {
+    lines.push(
+      '<div class="blog-preview-note" role="status"><strong>Draft preview.</strong> This post is not published yet — only signed-in admins can see this page. <a href="/ui#blogAdmin">Back to the blog editor</a></div>'
+    );
+  }
+  lines.push(
+    '<nav class="breadcrumbs" aria-label="Breadcrumb">',
+    '  <ol>',
+    '    <li><a href="/">Home</a></li>',
+    '    <li><a href="/blog">Blog</a></li>',
+    `    <li aria-current="page">${escapeHtml(post.title)}</li>`,
+    '  </ol>',
+    '</nav>',
+    '<article class="prose blog-article">',
+    '  <header class="blog-header">',
+    `    <span class="eyebrow">${escapeHtml(post.category)}</span>`,
+    `    <h1>${escapeHtml(post.title)}</h1>`,
+    '    <p class="blog-meta">',
+    `      <span>By <span class="blog-author">${escapeHtml(post.author)}</span></span>`,
+    '      <span class="blog-meta-sep" aria-hidden="true">·</span>',
+    `      <span>Published <time datetime="${escapeHtml(
+      post.publishedAt
+    )}">${escapeHtml(formatBlogDate(post.publishedAt, locale))}</time></span>${updatedHtml}`,
+    '      <span class="blog-meta-sep" aria-hidden="true">·</span>',
+    `      <span>${blogReadText(minutes, locale)}</span>`,
+    '    </p>',
+    `    <p class="blog-lede">${escapeHtml(post.excerpt)}</p>`,
+    '  </header>',
+    '  <div class="blog-content">',
+    renderBlogMarkdown(post.content),
+    '  </div>'
+  );
+  if (post.toolLinks.length) {
+    const links = post.toolLinks
+      .map(
+        (link) =>
+          `      <a class="blog-tool-link" href="${escapeHtml(link)}">${escapeHtml(
+            BLOG_TOOL_LINKS.get(link)
+          )}</a>`
+      )
+      .join('\n');
+    lines.push(
+      '  <aside class="blog-tools-box" aria-labelledby="post-tools-title">',
+      '    <h2 id="post-tools-title">Save it with FastMediaDL</h2>',
+      '    <p>Free, no login, no app — paste a public link and download it right in your browser.</p>',
+      '    <div class="blog-tools-links">',
+      links,
+      '    </div>',
+      '  </aside>'
+    );
+  }
+  if (post.tags.length) {
+    lines.push(
+      '  <div class="blog-tags" aria-label="Tags">',
+      ...post.tags.map((tag) => `    <span class="blog-tag">${escapeHtml(tag)}</span>`),
+      '  </div>'
+    );
+  }
+  if (post.faqs.length) {
+    lines.push(
+      '  <section class="blog-faq" aria-labelledby="post-faq-title">',
+      '    <h2 id="post-faq-title">Frequently asked questions</h2>',
+      ...post.faqs.map(
+        (faq) =>
+          `    <details>\n      <summary>${escapeHtml(faq.q)}</summary>\n      <p>${escapeHtml(
+            faq.a
+          )}</p>\n    </details>`
+      ),
+      '  </section>'
+    );
+  }
+  const related = relatedBlogPosts(post, publishedPosts);
+  if (related.length) {
+    lines.push(
+      '  <aside class="blog-related" aria-labelledby="related-title">',
+      '    <h2 id="related-title">More guides</h2>',
+      '    <ul class="blog-related-list">',
+      ...related.map(
+        (item) =>
+          `      <li><a href="/blog/${escapeHtml(item.slug)}">${escapeHtml(
+            item.title
+          )}</a><span class="blog-related-meta">${escapeHtml(
+            item.category
+          )} · ${blogReadText(blogReadMinutes(item.content), locale)}</span></li>`
+      ),
+      '    </ul>',
+      '  </aside>'
+    );
+  }
+  const safetySlug = 'are-social-media-video-downloaders-safe-and-legal';
+  const hasSafety =
+    post.slug === safetySlug || publishedPosts.some((item) => item.slug === safetySlug);
+  const safetyLink = hasSafety
+    ? `<a href="/blog/${safetySlug}">plain-English guide to downloader safety and copyright</a>`
+    : '<a href="/terms">terms of use</a>';
+  lines.push(
+    '  <div class="note-box">',
+    `    <p><strong>A quick reminder:</strong> downloaded videos, photos and audio are for personal, offline use. Credit creators, ask before republishing and read our ${safetyLink}.</p>`,
+    '  </div>',
+    '</article>'
+  );
+  return lines.join('\n');
+}
+
+// SEO metadata for /blog and /blog/:slug, consumed by buildHeadExtras.
+function blogSeoContext(pathname) {
+  if (pathname === '/blog') {
+    return {
+      keywords: BLOG_INDEX_KEYWORDS,
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'Blog', path: '/blog' },
+      ],
+    };
+  }
+  if (!pathname.startsWith('/blog/')) return null;
+  const slug = pathname.slice('/blog/'.length);
+  if (!BLOG_SLUG_RE.test(slug)) return null;
+  const post = loadBlogPosts().find((item) => item.slug === slug) || null;
+  if (!post) return null;
+  const keywords =
+    post.keywords ||
+    [...new Set([post.category, ...post.tags].filter(Boolean))].join(', ');
+  return {
+    keywords,
+    post,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Blog', path: '/blog' },
+      { name: blogTruncate(post.title, 110), path: `/blog/${post.slug}` },
+    ],
+  };
+}
+
+function buildBlogFeed(origin, locale = 'en') {
+  const meta = localeMeta(locale);
+  const t = (value) => localeText(locale, value);
+  const posts = publishedBlogPosts();
+  const items = posts
+    .map((post) => {
+      const url = `${origin}${localizedPath(locale, `/blog/${post.slug}`)}`;
+      const published = new Date(`${post.publishedAt}T00:00:00Z`);
+      const pubDate = Number.isNaN(published.getTime()) ? '' : published.toUTCString();
+      return (
+        '    <item>\n' +
+        `      <title>${escapeXml(t(post.title))}</title>\n` +
+        `      <link>${escapeXml(url)}</link>\n` +
+        `      <guid isPermaLink="true">${escapeXml(url)}</guid>\n` +
+        (pubDate ? `      <pubDate>${escapeXml(pubDate)}</pubDate>\n` : '') +
+        `      <category>${escapeXml(t(post.category))}</category>\n` +
+        `      <description>${escapeXml(t(post.description || post.excerpt))}</description>\n` +
+        '    </item>'
+      );
+    })
+    .join('\n');
+  const blogPath = localizedPath(locale, '/blog');
+  const feedPath = localizedPath(locale, '/blog/feed.xml');
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n' +
+    '  <channel>\n' +
+    `    <title>${escapeXml(t('FastMediaDL Blog'))}</title>\n` +
+    `    <link>${escapeXml(origin + blogPath)}</link>\n` +
+    `    <atom:link href="${escapeXml(origin + feedPath)}" rel="self" type="application/rss+xml"/>\n` +
+    `    <description>${escapeXml(t(BLOG_FEED_DESCRIPTION))}</description>\n` +
+    `    <language>${escapeXml(meta.lang)}</language>\n` +
+    (items ? items + '\n' : '') +
+    '  </channel>\n' +
+    '</rss>\n'
+  );
+}
+
+async function sendBlogHtml(req, res, status, html, requestUrl, cache) {
+  setSecurityHeaders(res);
+  const injected = injectSiteHtml(html, req, requestUrl);
+  const body = Buffer.from(localizeHtml(injected, req, requestUrl), 'utf8');
+  sendCompressed(res, req, status, 'text/html; charset=utf-8', body, cache, {
+    Vary: 'Host, Accept-Encoding',
+  });
+}
+
+async function renderBlogIndexPage(req, res, requestUrl) {
+  const origin = requestOrigin(req);
+  const locale = getLocaleInfo(requestUrl).locale;
+  const posts = publishedBlogPosts();
+  const template = await readBlogTemplate('blog.html');
+  const html = fillBlogTemplate(template, {
+    TITLE: escapeHtml(BLOG_INDEX_TITLE),
+    DESCRIPTION: escapeHtml(BLOG_INDEX_DESCRIPTION),
+    ROBOTS: 'index, follow, max-image-preview:large, max-snippet:-1',
+    CANONICAL: escapeHtml(`${origin}${localizedPath(locale, '/blog')}`),
+    OG_TITLE: escapeHtml(BLOG_INDEX_TITLE),
+    OG_DESCRIPTION: escapeHtml(BLOG_INDEX_DESCRIPTION),
+    ORIGIN: escapeHtml(origin),
+    MAIN: renderBlogIndexMain(posts, locale),
+  });
+  return sendBlogHtml(req, res, 200, html, requestUrl, 'no-cache');
+}
+
+async function renderBlogPostPage(req, res, requestUrl, slug) {
+  const origin = requestOrigin(req);
+  const locale = getLocaleInfo(requestUrl).locale;
+  const post = loadBlogPosts().find((item) => item.slug === slug) || null;
+  if (!post) return notFound(res, req, requestUrl.pathname);
+  const preview = post.status !== 'published';
+  if (preview) {
+    const canPreview =
+      requestUrl.searchParams.get('preview') === '1' && adminSessionValid(req);
+    if (!canPreview) return notFound(res, req, requestUrl.pathname);
+  }
+  const published = publishedBlogPosts();
+  const baseTitle = post.seoTitle || post.title;
+  const hasBrand = /\s[|\-–—·]\s*FastMediaDL$/i.test(baseTitle);
+  const localizedBaseTitle = localeText(locale, baseTitle);
+  const pageTitle =
+    hasBrand || baseTitle.length + 14 > 70
+      ? localizedBaseTitle
+      : `${localizedBaseTitle} | FastMediaDL`;
+  const description = localeText(locale, post.description || post.excerpt);
+  const canonical = `${origin}${localizedPath(locale, `/blog/${post.slug}`)}`;
+  const articleMeta = [
+    `  <meta property="article:published_time" content="${escapeHtml(post.publishedAt)}">`,
+    `  <meta property="article:modified_time" content="${escapeHtml(post.updatedAt)}">`,
+    `  <meta property="article:section" content="${escapeHtml(localeText(locale, post.category))}">`,
+    ...post.tags
+      .slice(0, 8)
+      .map((tag) => `  <meta property="article:tag" content="${escapeHtml(localeText(locale, tag))}">`),
+  ].join('\n');
+  const template = await readBlogTemplate('blog-post.html');
+  const html = fillBlogTemplate(template, {
+    TITLE: escapeHtml(pageTitle),
+    DESCRIPTION: escapeHtml(description),
+    ROBOTS: preview
+      ? 'noindex, nofollow'
+      : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+    AUTHOR: escapeHtml(localeText(locale, post.author)),
+    CANONICAL: escapeHtml(canonical),
+    OG_TITLE: escapeHtml(pageTitle),
+    OG_DESCRIPTION: escapeHtml(description),
+    ORIGIN: escapeHtml(origin),
+    ARTICLE_META: articleMeta,
+    MAIN: renderBlogPostMain(post, published, preview, locale),
+  });
+  return sendBlogHtml(req, res, 200, html, requestUrl, preview ? 'no-store' : 'no-cache');
+}
+
+async function handleBlogRequest(req, res, requestUrl) {
+  const { locale, basePath } = getLocaleInfo(requestUrl);
+  const pathname = basePath;
+  if (pathname === '/blog/feed.xml') {
+    setSecurityHeaders(res);
+    return sendText(
+      res,
+      req,
+      200,
+      'application/rss+xml; charset=utf-8',
+      buildBlogFeed(requestOrigin(req), locale),
+      'public, max-age=3600'
+    );
+  }
+  if (pathname === '/blog' || pathname === '/blog/') {
+    return renderBlogIndexPage(req, res, requestUrl);
+  }
+  const match = pathname.match(/^\/blog\/([^/]+)$/);
+  if (match) {
+    let slug = '';
+    try {
+      slug = decodeURIComponent(match[1]);
+    } catch {
+      slug = '';
+    }
+    if (BLOG_SLUG_RE.test(slug)) {
+      return renderBlogPostPage(req, res, requestUrl, slug);
+    }
+  }
+  return notFound(res, req, pathname);
+}
+
+/* --- Blog admin API -------------------------------------------------- */
+
+function handleAdminPostsList(req, res) {
+  if (!requireAdminSession(req, res)) return;
+  const posts = sortBlogPostsNewest(loadBlogPosts());
+  const usingSeed =
+    !blogFallbackPosts && !fs.existsSync(blogDataPath());
+  return sendJson(res, req, 200, { ok: true, posts, usingSeed });
+}
+
+async function handleAdminPostSave(req, res) {
+  if (!adminOriginOk(req)) {
+    return sendJson(res, req, 403, {
+      ok: false,
+      error: 'Blocked cross-origin admin request.',
+    });
+  }
+  if (!requireAdminSession(req, res)) return;
+  const body = await readJsonBody(req, 256 * 1024);
+  const input =
+    body && typeof body.post === 'object' && body.post ? body.post : body;
+  const posts = loadBlogPosts();
+  const rawId = String((input && input.id) || '').trim();
+  const existingIndex = rawId
+    ? posts.findIndex((post) => post.id === rawId)
+    : -1;
+  if (rawId && existingIndex === -1) {
+    return sendJson(res, req, 404, {
+      ok: false,
+      error: 'Post not found. It may have been deleted.',
+    });
+  }
+  const existing = existingIndex >= 0 ? posts[existingIndex] : null;
+  const post = normalizeBlogPostInput(input, existing, posts);
+  if (!existing) {
+    post.id = `post-${Date.now().toString(36)}-${crypto
+      .randomBytes(3)
+      .toString('hex')}`;
+    while (posts.some((item) => item.id === post.id)) {
+      post.id = `post-${Date.now().toString(36)}-${crypto
+        .randomBytes(5)
+        .toString('hex')}`;
+    }
+  }
+  const next = [...posts];
+  if (existing) next[existingIndex] = post;
+  else next.push(post);
+  const result = storeBlogPosts(next);
+  console.log(`[admin] blog post saved: ${post.slug} (${post.status})`);
+  return sendJson(res, req, 200, {
+    ok: true,
+    post,
+    persisted: result.persisted,
+  });
+}
+
+async function handleAdminPostDelete(req, res) {
+  if (!adminOriginOk(req)) {
+    return sendJson(res, req, 403, {
+      ok: false,
+      error: 'Blocked cross-origin admin request.',
+    });
+  }
+  if (!requireAdminSession(req, res)) return;
+  const body = await readJsonBody(req);
+  const id = String((body && body.id) || '').trim();
+  if (!id) {
+    return sendJson(res, req, 400, { ok: false, error: 'Missing post id.' });
+  }
+  const posts = loadBlogPosts();
+  const index = posts.findIndex((post) => post.id === id);
+  if (index === -1) {
+    return sendJson(res, req, 404, { ok: false, error: 'Post not found.' });
+  }
+  const [removed] = posts.splice(index, 1);
+  storeBlogPosts(posts);
+  console.log(`[admin] blog post deleted: ${removed.slug}`);
+  return sendJson(res, req, 200, { ok: true, deleted: id });
 }
 
 const SEO_PAGES = {
@@ -1337,16 +2915,22 @@ function jsonLdScript(data) {
   );
 }
 
-function buildHeadExtras(req, requestUrl) {
+function buildHeadExtras(req, requestUrl, localeOverride) {
   const origin = requestOrigin(req);
-  const pathname = normalizeSeoPath(
-    requestUrl ? requestUrl.pathname : req && req.url ? req.url.split('?')[0] : '/'
+  const localeInfo = getLocaleInfo(
+    requestUrl || (req && req.url ? new URL(req.url, 'http://localhost') : null),
+    localeOverride
   );
-  const page = SEO_PAGES[pathname] || SEO_PAGES['/'];
+  const locale = localeInfo.locale;
+  const meta = localeInfo.meta;
+  const t = (value) => localeText(locale, value);
+  const pathname = normalizeSeoPath(localeInfo.basePath);
+  const blogSeo = blogSeoContext(pathname);
+  const page = blogSeo || SEO_PAGES[pathname] || SEO_PAGES['/'];
   const parts = [];
 
   if (pathname !== '/404' && page.keywords) {
-    parts.push(`<meta name="keywords" content="${escapeHtml(page.keywords)}">`);
+    parts.push(`<meta name="keywords" content="${escapeHtml(t(page.keywords))}">`);
   }
 
   parts.push(
@@ -1358,8 +2942,12 @@ function buildHeadExtras(req, requestUrl) {
   // The 404 page has no addressable language alternate; keep hreflang on
   // real pages only.
   if (pathname !== '/404') {
+    for (const option of ALL_LOCALES) {
+      parts.push(
+        `<link rel="alternate" hreflang="${option.lang}" href="${escapeHtml(origin + localizedPath(option.code, pathname))}">`
+      );
+    }
     parts.push(
-      `<link rel="alternate" hreflang="en" href="${escapeHtml(origin + pathname)}">`,
       `<link rel="alternate" hreflang="x-default" href="${escapeHtml(origin + pathname)}">`
     );
   }
@@ -1367,7 +2955,7 @@ function buildHeadExtras(req, requestUrl) {
     `<link rel="sitemap" type="application/xml" href="${escapeHtml(origin + '/sitemap.xml')}">`,
     '<meta property="og:image:type" content="image/png">',
     `<meta property="og:image:secure_url" content="${escapeHtml(origin + '/og-image.png')}">`,
-    '<meta name="twitter:image:alt" content="FastMediaDL — free downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote">',
+    `<meta name="twitter:image:alt" content="${escapeHtml(t('FastMediaDL — free downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote'))}">`,
     '<link rel="apple-touch-icon" sizes="512x512" href="/logo-512.png?v=3">',
     '<link rel="icon" type="image/png" sizes="512x512" href="/logo-512.png?v=3">',
     jsonLdScript({
@@ -1376,17 +2964,18 @@ function buildHeadExtras(req, requestUrl) {
       '@id': `${origin}/#organization`,
       name: 'FastMediaDL',
       alternateName: 'Fast Media DL',
-      slogan: 'Fast, free social media downloader',
+      slogan: t('Fast, free social media downloader'),
       url: `${origin}/`,
       logo: `${origin}/logo-512.png`,
-      description:
-        'Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote media.',
+      description: t(
+        'Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote media.'
+      ),
       email: CONTACT_EMAIL,
       contactPoint: {
         '@type': 'ContactPoint',
         contactType: 'customer support',
         email: CONTACT_EMAIL,
-        url: `${origin}/contact`,
+        url: `${origin}${localizedPath(locale, '/contact')}`,
       },
     })
   );
@@ -1400,15 +2989,29 @@ function buildHeadExtras(req, requestUrl) {
         name: 'FastMediaDL',
         alternateName: 'Fast Media DL',
         url: `${origin}/`,
-        description:
-          'Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote media.',
-        inLanguage: 'en',
+        description: t(
+          'Free, no-login downloaders for TikTok, Instagram, Facebook, Pinterest, Threads, VK, Vimeo, Dailymotion, X and RedNote media.'
+        ),
+        inLanguage: meta.lang,
         publisher: { '@id': `${origin}/#organization` },
       })
     );
   }
 
-  if (page.breadcrumb) {
+  if (Array.isArray(page.breadcrumbs) && page.breadcrumbs.length > 1) {
+    parts.push(
+      jsonLdScript({
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: page.breadcrumbs.map((crumb, index) => ({
+          '@type': 'ListItem',
+          position: index + 1,
+          name: t(crumb.name),
+          item: `${origin}${localizedPath(locale, crumb.path)}`,
+        })),
+      })
+    );
+  } else if (page.breadcrumb) {
     parts.push(
       jsonLdScript({
         '@context': 'https://schema.org',
@@ -1417,14 +3020,14 @@ function buildHeadExtras(req, requestUrl) {
           {
             '@type': 'ListItem',
             position: 1,
-            name: 'Home',
-            item: `${origin}/`,
+            name: t('Home'),
+            item: `${origin}${localizedPath(locale, '/')}`,
           },
           {
             '@type': 'ListItem',
             position: 2,
-            name: page.breadcrumb,
-            item: `${origin}${pathname}`,
+            name: t(page.breadcrumb),
+            item: `${origin}${localizedPath(locale, pathname)}`,
           },
         ],
       })
@@ -1437,15 +3040,15 @@ function buildHeadExtras(req, requestUrl) {
       jsonLdScript({
         '@context': 'https://schema.org',
         '@type': 'HowTo',
-        name: page.howTo.name,
-        description: page.howTo.description,
+        name: t(page.howTo.name),
+        description: t(page.howTo.description),
         step: page.howTo.steps.map(([name, text], index) => ({
           '@type': 'HowToStep',
           position: index + 1,
-          name,
-          text,
+          name: t(name),
+          text: t(text),
         })),
-        tool: [{ '@type': 'HowToTool', name: 'Web browser' }],
+        tool: [{ '@type': 'HowToTool', name: t('Web browser') }],
         publisher: { '@id': `${origin}/#organization` },
       })
     );
@@ -1469,17 +3072,99 @@ function buildHeadExtras(req, requestUrl) {
       jsonLdScript({
         '@context': 'https://schema.org',
         '@type': 'ItemList',
-        name: 'Free social media downloaders on FastMediaDL',
+        name: t('Free social media downloaders on FastMediaDL'),
         numberOfItems: tools.length,
         itemListOrder: 'https://schema.org/ItemListOrderAscending',
         itemListElement: tools.map(([name, path], index) => ({
           '@type': 'ListItem',
           position: index + 1,
-          name,
-          url: `${origin}${path}`,
+          name: t(name),
+          url: `${origin}${localizedPath(locale, path)}`,
         })),
       })
     );
+  }
+
+  // Blog index and blog posts: BlogPosting, FAQPage, Blog and ItemList
+  // markup that mirrors the visible content of each rendered page.
+  if (blogSeo && blogSeo.post) {
+    const post = blogSeo.post;
+    const canonicalUrl = `${origin}${localizedPath(locale, `/blog/${post.slug}`)}`;
+    parts.push(
+      jsonLdScript({
+        '@context': 'https://schema.org',
+        '@type': 'BlogPosting',
+        '@id': `${canonicalUrl}#article`,
+        headline: blogTruncate(t(post.title), 110),
+        description: t(post.description || post.excerpt),
+        url: canonicalUrl,
+        mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl },
+        datePublished: post.publishedAt,
+        dateModified: post.updatedAt || post.publishedAt,
+        inLanguage: meta.lang,
+        author: { '@type': 'Organization', name: t(post.author) },
+        publisher: { '@id': `${origin}/#organization` },
+        image: [`${origin}/og-image.png`],
+        articleSection: t(post.category),
+        keywords: t(post.keywords || [post.category, ...post.tags].join(', ')),
+        wordCount: blogWordCount(post.content),
+        timeRequired: `PT${blogReadMinutes(post.content)}M`,
+      })
+    );
+    if (post.faqs.length) {
+      parts.push(
+        jsonLdScript({
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: post.faqs.map((faq) => ({
+            '@type': 'Question',
+            name: t(faq.q),
+            acceptedAnswer: { '@type': 'Answer', text: t(faq.a) },
+          })),
+        })
+      );
+    }
+  } else if (pathname === '/blog') {
+    const posts = publishedBlogPosts();
+    const blogLd = {
+      '@context': 'https://schema.org',
+      '@type': 'Blog',
+      '@id': `${origin}${localizedPath(locale, '/blog')}#blog`,
+      name: t('FastMediaDL Blog'),
+      description: t(BLOG_INDEX_DESCRIPTION),
+      url: `${origin}${localizedPath(locale, '/blog')}`,
+      inLanguage: meta.lang,
+      publisher: { '@id': `${origin}/#organization` },
+    };
+    if (posts.length) {
+      blogLd.blogPost = posts.slice(0, 20).map((post) => ({
+        '@type': 'BlogPosting',
+        headline: blogTruncate(t(post.title), 110),
+        description: t(post.description || post.excerpt),
+        url: `${origin}${localizedPath(locale, `/blog/${post.slug}`)}`,
+        datePublished: post.publishedAt,
+        dateModified: post.updatedAt || post.publishedAt,
+        author: { '@type': 'Organization', name: t(post.author) },
+      }));
+    }
+    parts.push(jsonLdScript(blogLd));
+    if (posts.length) {
+      parts.push(
+        jsonLdScript({
+          '@context': 'https://schema.org',
+          '@type': 'ItemList',
+          name: t('FastMediaDL blog guides'),
+          numberOfItems: posts.length,
+          itemListOrder: 'https://schema.org/ItemListOrderDescending',
+          itemListElement: posts.map((post, index) => ({
+            '@type': 'ListItem',
+            position: index + 1,
+            name: t(post.title),
+            url: `${origin}${localizedPath(locale, `/blog/${post.slug}`)}`,
+          })),
+        })
+      );
+    }
   }
 
   if (GOOGLE_SITE_VERIFICATION) {
@@ -1508,27 +3193,111 @@ function buildHeadExtras(req, requestUrl) {
   return parts.join('\n  ');
 }
 
-function buildCookieBanner() {
+const COOKIE_BANNER_STRINGS = {
+  en: {
+    aria: 'Cookie and advertising notice',
+    before: 'FastMediaDL stores your recent links on your device. When ads are enabled, Google and its partners may use cookies to personalise ads. Read our ',
+    link: 'Privacy Policy',
+    after: '.',
+    decline: 'Decline',
+    accept: 'Accept',
+  },
+  es: {
+    aria: 'Aviso de cookies y publicidad',
+    before: 'FastMediaDL guarda tus enlaces recientes en tu dispositivo. Cuando los anuncios están activados, Google y sus socios pueden usar cookies para personalizar los anuncios. Lee nuestra ',
+    link: 'Política de privacidad',
+    after: '.',
+    decline: 'Rechazar',
+    accept: 'Aceptar',
+  },
+  zh: {
+    aria: 'Cookie 与广告通知',
+    before: 'FastMediaDL 会在您的设备上保存您最近使用的链接。启用广告后，Google 及其合作伙伴可能会使用 Cookie 来个性化广告。请阅读我们的',
+    link: '隐私政策',
+    after: '。',
+    decline: '拒绝',
+    accept: '接受',
+  },
+  hi: {
+    aria: 'कुकी और विज्ञापन सूचना',
+    before: 'FastMediaDL आपकी हाल की लिंक आपके डिवाइस पर सेव करता है। विज्ञापन चालू होने पर, Google और उसके साझेदार विज्ञापनों को व्यक्तिगत बनाने के लिए कुकीज़ का उपयोग कर सकते हैं। हमारी ',
+    link: 'गोपनीयता नीति',
+    after: ' पढ़ें।',
+    decline: 'अस्वीकार करें',
+    accept: 'स्वीकार करें',
+  },
+  pt: {
+    aria: 'Aviso de cookies e publicidade',
+    before: 'O FastMediaDL guarda seus links recentes no seu dispositivo. Quando os anúncios estão ativados, o Google e seus parceiros podem usar cookies para personalizar os anúncios. Leia nossa ',
+    link: 'Política de Privacidade',
+    after: '.',
+    decline: 'Recusar',
+    accept: 'Aceitar',
+  },
+  ar: {
+    aria: 'إشعار ملفات تعريف الارتباط والإعلانات',
+    before: 'يحفظ FastMediaDL روابطك الأخيرة على جهازك. عند تفعيل الإعلانات، قد تستخدم Google وشركاؤها ملفات تعريف الارتباط لتخصيص الإعلانات. اقرأ ',
+    link: 'سياسة الخصوصية',
+    after: '.',
+    decline: 'رفض',
+    accept: 'قبول',
+  },
+  fr: {
+    aria: 'Avis sur les cookies et la publicité',
+    before: 'FastMediaDL conserve vos liens récents sur votre appareil. Lorsque les annonces sont activées, Google et ses partenaires peuvent utiliser des cookies pour personnaliser les annonces. Lisez notre ',
+    link: 'Politique de confidentialité',
+    after: '.',
+    decline: 'Refuser',
+    accept: 'Accepter',
+  },
+  de: {
+    aria: 'Hinweis zu Cookies und Werbung',
+    before: 'FastMediaDL speichert Ihre zuletzt verwendeten Links auf Ihrem Gerät. Wenn Werbung aktiviert ist, können Google und seine Partner Cookies zur Personalisierung von Werbung verwenden. Lesen Sie unsere ',
+    link: 'Datenschutzerklärung',
+    after: '.',
+    decline: 'Ablehnen',
+    accept: 'Akzeptieren',
+  },
+  ru: {
+    aria: 'Уведомление о cookies и рекламе',
+    before: 'FastMediaDL сохраняет ваши последние ссылки на вашем устройстве. Когда реклама включена, Google и его партнёры могут использовать файлы cookie для персонализации рекламы. Прочитайте нашу ',
+    link: 'Политику конфиденциальности',
+    after: '.',
+    decline: 'Отклонить',
+    accept: 'Принять',
+  },
+  id: {
+    aria: 'Pemberitahuan cookie dan iklan',
+    before: 'FastMediaDL menyimpan tautan terbaru Anda di perangkat Anda. Saat iklan diaktifkan, Google dan mitranya dapat menggunakan cookie untuk mempersonalisasi iklan. Baca ',
+    link: 'Kebijakan Privasi',
+    after: ' kami.',
+    decline: 'Tolak',
+    accept: 'Terima',
+  },
+};
+
+function buildCookieBanner(locale = 'en') {
+  const strings = COOKIE_BANNER_STRINGS[locale] || COOKIE_BANNER_STRINGS.en;
+  const privacyPath = localizedPath(locale, '/privacy');
   return (
     '<div class="cookie-banner" id="cookieBanner" role="dialog" ' +
-    'aria-live="polite" aria-label="Cookie and advertising notice" hidden>\n' +
-    '  <p>FastMediaDL stores your recent links on your device. When ads are ' +
-    'enabled, Google and its partners may use cookies to personalise ads. ' +
-    'Read our <a href="/privacy">Privacy Policy</a>.</p>\n' +
+    `aria-live="polite" aria-label="${escapeHtml(strings.aria)}" hidden>\n` +
+    `  <p>${escapeHtml(strings.before)}<a href="${escapeHtml(privacyPath)}">${escapeHtml(strings.link)}</a>${escapeHtml(strings.after)}</p>\n` +
     '  <div class="cookie-actions">\n' +
-    '    <button type="button" class="cookie-btn" id="cookieDecline">Decline</button>\n' +
-    '    <button type="button" class="cookie-btn primary" id="cookieAccept">Accept</button>\n' +
+    `    <button type="button" class="cookie-btn" id="cookieDecline">${escapeHtml(strings.decline)}</button>\n` +
+    `    <button type="button" class="cookie-btn primary" id="cookieAccept">${escapeHtml(strings.accept)}</button>\n` +
     '  </div>\n' +
     '</div>'
   );
 }
 
-function injectSiteHtml(html, req, requestUrl) {
+function injectSiteHtml(html, req, requestUrl, localeOverride) {
+  const locale = getLocaleInfo(requestUrl, localeOverride).locale;
   return String(html)
     .replaceAll('__SITE_ORIGIN__', requestOrigin(req))
     .replaceAll('__CONTACT_EMAIL__', escapeHtml(CONTACT_EMAIL))
-    .replace('<!-- FASTMEDIADL_HEAD -->', buildHeadExtras(req, requestUrl))
-    .replace('<!-- FASTMEDIADL_COOKIE_BANNER -->', buildCookieBanner());
+    .replace('<!-- FASTMEDIADL_HEAD -->', buildHeadExtras(req, requestUrl, locale))
+    .replace('<!-- FASTMEDIADL_COOKIE_BANNER -->', buildCookieBanner(locale));
 }
 
 const COMPRESSIBLE_TYPES = new Set([
@@ -1629,6 +3398,24 @@ function buildSitemap(origin) {
     ['/terms', 'yearly', '0.3'],
     ['/dmca', 'yearly', '0.3'],
   ];
+  // Published blog posts are listed newest first; /blog gets the most recent
+  // post update date as its lastmod.
+  const blogPosts = publishedBlogPosts();
+  if (blogPosts.length) {
+    const blogUpdated = blogPosts
+      .map((post) => post.updatedAt || post.publishedAt)
+      .sort()
+      .pop();
+    pages.push(['/blog', 'weekly', '0.8', blogUpdated]);
+    for (const post of blogPosts) {
+      pages.push([
+        `/blog/${post.slug}`,
+        'monthly',
+        '0.7',
+        post.updatedAt || post.publishedAt,
+      ]);
+    }
+  }
   // Real per-page lastmod: the public HTML file's modification date, so
   // pages that changed more recently report a newer date. Falls back to
   // today only when the file cannot be stat'ed.
@@ -1669,36 +3456,43 @@ function buildSitemap(origin) {
     '/x': 'FastMediaDL X (Twitter) video and photo downloader',
     '/rednote': 'FastMediaDL RedNote (Xiaohongshu) video and photo downloader',
   };
-  const escapeXml = (value) =>
-    String(value)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&apos;');
-  const urls = pages
-    .map(([page, changefreq, priority]) => {
+  const localeOptions = ALL_LOCALES;
+  const urlEntries = [];
+  for (const [page, changefreq, priority, lastmodOverride] of pages) {
+    const lastmod = lastmodOverride || pageLastmod(page);
+    const alternates = localeOptions
+      .map(
+        (option) =>
+          `    <xhtml:link rel="alternate" hreflang="${option.lang}" href="${escapeXml(origin + localizedPath(option.code, page))}"/>\n`
+      )
+      .join('') +
+      `    <xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(origin + page)}"/>\n`;
+    for (const option of localeOptions) {
+      const localizedPage = localizedPath(option.code, page);
       const image = imagePages.has(page)
         ? '\n' +
           '    <image:image>\n' +
           `      <image:loc>${escapeXml(origin + '/og-image.png')}</image:loc>\n` +
-          `      <image:title>${escapeXml(imageTitles[page])}</image:title>\n` +
+          `      <image:title>${escapeXml(localeText(option.code, imageTitles[page]))}</image:title>\n` +
           '    </image:image>'
         : '';
-      return (
+      urlEntries.push(
         '  <url>\n' +
-        `    <loc>${escapeXml(origin + page)}</loc>\n` +
-        `    <lastmod>${pageLastmod(page)}</lastmod>\n` +
-        `    <changefreq>${changefreq}</changefreq>\n` +
-        `    <priority>${priority}</priority>` +
-        image +
-        '\n  </url>'
+          `    <loc>${escapeXml(origin + localizedPage)}</loc>\n` +
+          alternates +
+          `    <lastmod>${escapeXml(lastmod)}</lastmod>\n` +
+          `    <changefreq>${changefreq}</changefreq>\n` +
+          `    <priority>${priority}</priority>` +
+          image +
+          '\n  </url>'
       );
-    })
-    .join('\n');
+    }
+  }
+  const urls = urlEntries.join('\n');
   return (
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" ' +
+    'xmlns:xhtml="http://www.w3.org/1999/xhtml" ' +
     'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n' +
     urls +
     '\n</urlset>\n'
@@ -1797,22 +3591,31 @@ async function notFound(res, req, pathnameHint) {
     }
   }
   const method = String(req.method || 'GET').toUpperCase();
-  if (pathname === '/api' || pathname.startsWith('/api/')) {
+  const localeInfo = parseLocalePath(pathname || '/');
+  const basePathname = localeInfo.basePath || '/';
+  if (basePathname === '/api' || basePathname.startsWith('/api/')) {
     sendJson(res, req, 404, { ok: false, error: 'Not found.' });
     return;
   }
-  const lastSegment = pathname.slice(pathname.lastIndexOf('/') + 1);
+  const lastSegment = basePathname.slice(basePathname.lastIndexOf('/') + 1);
   const looksLikePage =
     (method === 'GET' || method === 'HEAD') &&
     pathname &&
-    !pathname.startsWith('/api/') &&
-    pathname !== '/api' &&
-    (pathname === '/404.html' || !lastSegment.includes('.'));
+    !basePathname.startsWith('/api/') &&
+    basePathname !== '/api' &&
+    (basePathname === '/404.html' || !lastSegment.includes('.'));
   if (looksLikePage) {
     try {
       const raw = await fsp.readFile(path.join(PUBLIC_DIR, '404.html'));
+      const notFoundUrl = new URL('http://localhost/404');
+      const injected = injectSiteHtml(
+        raw.toString('utf8'),
+        req,
+        notFoundUrl,
+        localeInfo.locale
+      );
       const body = Buffer.from(
-        injectSiteHtml(raw.toString('utf8'), req, new URL('http://localhost/404')),
+        localizeHtml(injected, req, notFoundUrl, localeInfo.locale),
         'utf8'
       );
       sendCompressed(res, req, 404, 'text/html; charset=utf-8', body, 'no-store');
@@ -14288,74 +16091,37 @@ async function serveStatic(req, res, requestUrl) {
     return notFound(res, req, requestUrl.pathname);
   }
 
-  const legacy = LEGACY_PAGE_REDIRECTS.get(pathname);
+  const localeInfo = parseLocalePath(pathname);
+  const locale = localeInfo.locale;
+  const trimmedBase = localeInfo.basePath.length > 1
+    ? localeInfo.basePath.replace(/\/+$/, '') || '/'
+    : localeInfo.basePath || '/';
+
+  const legacy = LEGACY_PAGE_REDIRECTS.get(locale === 'en' ? pathname : trimmedBase);
   if (legacy) {
     res.statusCode = 301;
-    res.setHeader('Location', legacy + requestUrl.search);
+    res.setHeader('Location', localizedPath(locale, legacy) + requestUrl.search);
     res.setHeader('Cache-Control', 'public, max-age=86400');
     setSecurityHeaders(res);
     res.end();
     return;
   }
 
-  if (pathname === '/404.html') {
+  if (trimmedBase === '/404.html') {
+    return notFound(res, req, pathname);
+  }
+  if (locale !== 'en' && trimmedBase === '/ui') {
     return notFound(res, req, pathname);
   }
 
-  if (pathname === '/' || pathname === '') pathname = '/index.html';
-  if (pathname === '/tiktok' || pathname === '/tiktok/') {
-    pathname = '/tiktok.html';
+  const pageFile = LOCALIZABLE_PAGE_FILES.get(trimmedBase);
+  let filePath;
+  if (pageFile) {
+    filePath = path.join(PUBLIC_DIR, pageFile);
+  } else {
+    if (locale !== 'en') return notFound(res, req, pathname);
+    filePath = path.join(PUBLIC_DIR, path.normalize(pathname));
   }
-  if (pathname === '/tiktok-mp3' || pathname === '/tiktok-mp3/') {
-    pathname = '/tiktok-mp3.html';
-  }
-  if (pathname === '/pinterest' || pathname === '/pinterest/') {
-    pathname = '/pinterest.html';
-  }
-  if (pathname === '/facebook' || pathname === '/facebook/') {
-    pathname = '/facebook.html';
-  }
-  if (pathname === '/threads' || pathname === '/threads/') {
-    pathname = '/threads.html';
-  }
-  if (pathname === '/instagram' || pathname === '/instagram/') {
-    pathname = '/instagram.html';
-  }
-  if (pathname === '/vk' || pathname === '/vk/') {
-    pathname = '/vk.html';
-  }
-  if (pathname === '/vimeo' || pathname === '/vimeo/') {
-    pathname = '/vimeo.html';
-  }
-  if (pathname === '/dailymotion' || pathname === '/dailymotion/') {
-    pathname = '/dailymotion.html';
-  }
-  if (pathname === '/x' || pathname === '/x/') {
-    pathname = '/x.html';
-  }
-  if (pathname === '/rednote' || pathname === '/rednote/') {
-    pathname = '/rednote.html';
-  }
-  if (pathname === '/about' || pathname === '/about/') {
-    pathname = '/about.html';
-  }
-  if (pathname === '/contact' || pathname === '/contact/') {
-    pathname = '/contact.html';
-  }
-  if (pathname === '/privacy' || pathname === '/privacy/') {
-    pathname = '/privacy.html';
-  }
-  if (pathname === '/terms' || pathname === '/terms/') {
-    pathname = '/terms.html';
-  }
-  if (pathname === '/dmca' || pathname === '/dmca/') {
-    pathname = '/dmca.html';
-  }
-  if (pathname === '/ui' || pathname === '/ui/') {
-    pathname = '/ui.html';
-  }
-
-  const filePath = path.join(PUBLIC_DIR, path.normalize(pathname));
   if (filePath !== PUBLIC_DIR && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
     return notFound(res, req, pathname);
   }
@@ -14370,10 +16136,8 @@ async function serveStatic(req, res, requestUrl) {
   const ext = path.extname(filePath).toLowerCase();
   const isHtml = ext === '.html';
   if (isHtml) {
-    body = Buffer.from(
-      injectSiteHtml(body.toString('utf8'), req, requestUrl),
-      'utf8'
-    );
+    const injected = injectSiteHtml(body.toString('utf8'), req, requestUrl);
+    body = Buffer.from(localizeHtml(injected, req, requestUrl), 'utf8');
   }
 
   const contentType = MIME[ext] || 'application/octet-stream';
@@ -15241,6 +17005,18 @@ async function handleRequest(req, res) {
       if (req.method !== 'POST') return methodNotAllowed(res, req, 'POST');
       return await handleAdminCookieDelete(req, res);
     }
+    if (requestUrl.pathname === '/api/admin/posts') {
+      if (req.method !== 'GET') return methodNotAllowed(res, req, 'GET');
+      return handleAdminPostsList(req, res);
+    }
+    if (requestUrl.pathname === '/api/admin/posts/save') {
+      if (req.method !== 'POST') return methodNotAllowed(res, req, 'POST');
+      return await handleAdminPostSave(req, res);
+    }
+    if (requestUrl.pathname === '/api/admin/posts/delete') {
+      if (req.method !== 'POST') return methodNotAllowed(res, req, 'POST');
+      return await handleAdminPostDelete(req, res);
+    }
     if (requestUrl.pathname === '/api/health') {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         return methodNotAllowed(res, req, 'GET, HEAD');
@@ -15359,6 +17135,13 @@ async function handleRequest(req, res) {
         buildAdsTxt(),
         'public, max-age=3600'
       );
+    }
+    const blogBasePath = parseLocalePath(requestUrl.pathname).basePath;
+    if (blogBasePath === '/blog' || blogBasePath.startsWith('/blog/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return methodNotAllowed(res, req, 'GET, HEAD');
+      }
+      return await handleBlogRequest(req, res, requestUrl);
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return methodNotAllowed(res, req, 'GET, HEAD');
@@ -15768,4 +17551,25 @@ module.exports = {
   shouldTrustProxy,
   isKoyebHosted,
   resolvePublicOrigin,
+  // Blog helpers (exposed for tests and tooling)
+  BLOG_TOOL_LINKS,
+  blogDataPath,
+  loadBlogPosts,
+  publishedBlogPosts,
+  normalizeBlogPostInput,
+  renderBlogMarkdown,
+  renderBlogInline,
+  buildBlogFeed,
+  slugifyBlogTitle,
+  blogReadMinutes,
+  escapeXml,
+  // Localization helpers (exposed for tests and tooling)
+  LOCALES,
+  ALL_LOCALES,
+  ENGLISH_LOCALE,
+  parseLocalePath,
+  localizedPath,
+  localeText,
+  localizeHtml,
+  formatBlogDate,
 };

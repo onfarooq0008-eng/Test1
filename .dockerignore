@@ -20,6 +20,8 @@ install-vps.sh
 # state and must never be baked in:
 cookies/
 admin-settings.json
+blog-posts.json
+blog-posts.json.tmp-*
 .env
 cookies.txt
 README.md

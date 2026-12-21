@@ -308,6 +308,8 @@ rsync -a --delete \
   --exclude '.env' \
   --exclude 'admin-settings.json' \
   --exclude 'admin-settings.json.tmp-*' \
+  --exclude 'blog-posts.json' \
+  --exclude 'blog-posts.json.tmp-*' \
   --exclude 'cookies' \
   --exclude '*.zip' \
   --exclude '*.log' \

@@ -600,6 +600,7 @@ async function openPanel() {
     const data = await api('/api/admin/settings');
     fillSettings(data.settings || {});
     showScreen('panel');
+    await loadBlogPosts();
   } catch (error) {
     if (error.status === 401) showScreen('pin');
     else notice(error.message || 'Could not load settings.', true);
@@ -687,6 +688,357 @@ $('cookieRefreshBtn').addEventListener('click', async () => {
     else notice(error.message || 'Could not reload cookies.', true);
   }
 });
+
+/* ---------------- Blog posts editor ---------------- */
+
+const BLOG_TOOL_OPTIONS = [
+  ['/tiktok', 'TikTok video'],
+  ['/tiktok-mp3', 'TikTok MP3'],
+  ['/instagram', 'Instagram'],
+  ['/facebook', 'Facebook'],
+  ['/pinterest', 'Pinterest'],
+  ['/threads', 'Threads'],
+  ['/vk', 'VK'],
+  ['/vimeo', 'Vimeo'],
+  ['/dailymotion', 'Dailymotion'],
+  ['/x', 'X (Twitter)'],
+  ['/rednote', 'RedNote'],
+];
+
+let blogPosts = [];
+let editingPostId = null;
+let blogSlugTouched = false;
+let deleteArmed = false;
+let deleteTimer = null;
+
+function todayIsoDate() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function blogSlugify(value) {
+  return String(value || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 90)
+    .replace(/-+$/g, '');
+}
+
+function buildBlogToolChecks() {
+  const wrap = $('bf_toolLinks');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  for (const [path, label] of BLOG_TOOL_OPTIONS) {
+    const labelEl = document.createElement('label');
+    labelEl.className = 'toggle blog-tool-check';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = path;
+    box.dataset.toolLink = path;
+    const text = document.createElement('span');
+    text.textContent = label;
+    labelEl.append(box, text);
+    wrap.appendChild(labelEl);
+  }
+}
+
+function addBlogFaqRow(question = '', answer = '') {
+  const wrap = $('bf_faqs');
+  if (!wrap) return null;
+  const row = document.createElement('div');
+  row.className = 'blog-faq-row';
+  const qInput = document.createElement('input');
+  qInput.type = 'text';
+  qInput.placeholder = 'Question';
+  qInput.maxLength = 240;
+  qInput.value = question;
+  qInput.dataset.faq = 'q';
+  qInput.setAttribute('aria-label', 'FAQ question');
+  const aInput = document.createElement('textarea');
+  aInput.rows = 2;
+  aInput.placeholder = 'Answer';
+  aInput.maxLength = 1600;
+  aInput.value = answer;
+  aInput.dataset.faq = 'a';
+  aInput.setAttribute('aria-label', 'FAQ answer');
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'btn btn-ghost';
+  remove.textContent = 'Remove';
+  remove.setAttribute('aria-label', 'Remove FAQ');
+  remove.addEventListener('click', () => row.remove());
+  row.append(qInput, aInput, remove);
+  wrap.appendChild(row);
+  return row;
+}
+
+function resetBlogDeleteButton() {
+  deleteArmed = false;
+  clearTimeout(deleteTimer);
+  deleteTimer = null;
+  const btn = $('blogDeleteBtn');
+  if (!btn) return;
+  btn.textContent = 'Delete post';
+  btn.classList.remove('is-armed');
+}
+
+function closeBlogEditor() {
+  editingPostId = null;
+  resetBlogDeleteButton();
+  $('blogForm').classList.add('hidden');
+  $('blogAdminList').classList.remove('hidden');
+}
+
+function renderBlogAdminList() {
+  const wrap = $('blogAdminList');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  if (!blogPosts.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = 'No blog posts yet. Click “New post” to write the first one.';
+    wrap.appendChild(empty);
+    return;
+  }
+  for (const post of blogPosts) {
+    const item = document.createElement('article');
+    item.className = 'blog-admin-item';
+    item.dataset.postId = post.id;
+
+    const main = document.createElement('div');
+    main.className = 'blog-admin-item-main';
+    const title = document.createElement('h3');
+    title.textContent = post.title;
+    const meta = document.createElement('p');
+    meta.className = 'muted small blog-admin-meta';
+    const badge = document.createElement('span');
+    badge.className = `blog-status-badge ${post.status === 'draft' ? 'is-draft' : 'is-published'}`;
+    badge.textContent = post.status === 'draft' ? 'Draft' : 'Published';
+    meta.appendChild(badge);
+    meta.appendChild(
+      document.createTextNode(
+        ` /blog/${post.slug} · ${post.category || 'Guides'} · ${post.publishedAt || ''}`
+      )
+    );
+    main.append(title, meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'blog-admin-actions';
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'btn';
+    edit.textContent = 'Edit';
+    edit.addEventListener('click', () => openBlogEditor(post));
+    const view = document.createElement('a');
+    view.className = 'btn btn-link';
+    view.href = `/blog/${post.slug}${post.status === 'draft' ? '?preview=1' : ''}`;
+    view.target = '_blank';
+    view.rel = 'noopener';
+    view.textContent = post.status === 'draft' ? 'Preview' : 'View';
+    actions.append(edit, view);
+
+    item.append(main, actions);
+    wrap.appendChild(item);
+  }
+}
+
+async function loadBlogPosts() {
+  try {
+    const data = await api('/api/admin/posts');
+    blogPosts = data.posts || [];
+    const note = $('blogAdminNote');
+    if (note) {
+      note.textContent = data.usingSeed
+        ? 'Showing the starter posts from blog-seed.json. Saving any change creates blog-posts.json, which then replaces the seed.'
+        : 'Write and publish guides. Drafts stay hidden from visitors until you publish them.';
+    }
+    renderBlogAdminList();
+    return true;
+  } catch (error) {
+    if (error.status === 401) {
+      showScreen('pin');
+      return false;
+    }
+    notice(error.message || 'Could not load blog posts.', true);
+    return false;
+  }
+}
+
+function openBlogEditor(post) {
+  editingPostId = post ? post.id : null;
+  $('blogFormTitle').textContent = post ? 'Edit post' : 'New post';
+  $('bf_id').value = post ? post.id : '';
+  $('bf_title').value = post ? post.title || '' : '';
+  $('bf_slug').value = post ? post.slug || '' : '';
+  $('bf_status').value = post ? post.status || 'published' : 'published';
+  $('bf_excerpt').value = post ? post.excerpt || '' : '';
+  $('bf_content').value = post ? post.content || '' : '';
+  $('bf_category').value = post ? post.category || '' : 'Guides';
+  $('bf_author').value = post ? post.author || '' : 'FastMediaDL Team';
+  $('bf_publishedAt').value = post ? post.publishedAt || '' : todayIsoDate();
+  $('bf_updatedAt').value = post ? post.updatedAt || '' : todayIsoDate();
+  $('bf_tags').value = post ? (post.tags || []).join(', ') : '';
+  $('bf_seoTitle').value = post ? post.seoTitle || '' : '';
+  $('bf_description').value = post ? post.description || '' : '';
+  $('bf_keywords').value = post ? post.keywords || '' : '';
+  const selectedLinks = new Set((post && post.toolLinks) || []);
+  document
+    .querySelectorAll('#bf_toolLinks input[data-tool-link]')
+    .forEach((box) => {
+      box.checked = selectedLinks.has(box.value);
+    });
+  $('bf_faqs').innerHTML = '';
+  for (const faq of (post && post.faqs) || []) addBlogFaqRow(faq.q, faq.a);
+  blogSlugTouched = Boolean(post);
+  resetBlogDeleteButton();
+  $('blogDeleteBtn').classList.toggle('hidden', !post);
+  const view = $('blogViewLink');
+  if (post && post.slug) {
+    view.href = `/blog/${post.slug}${post.status === 'draft' ? '?preview=1' : ''}`;
+    view.textContent = post.status === 'draft' ? 'Preview draft' : 'View post';
+    view.classList.remove('hidden');
+  } else {
+    view.classList.add('hidden');
+    view.href = '/blog';
+  }
+  $('blogAdminList').classList.add('hidden');
+  $('blogForm').classList.remove('hidden');
+  $('blogAdmin').scrollIntoView({ block: 'start' });
+  $('bf_title').focus();
+}
+
+function collectBlogForm() {
+  const faqs = [];
+  $('bf_faqs')
+    .querySelectorAll('.blog-faq-row')
+    .forEach((row) => {
+      const q = row.querySelector('[data-faq="q"]').value.trim();
+      const a = row.querySelector('[data-faq="a"]').value.trim();
+      if (q || a) faqs.push({ q, a });
+    });
+  const toolLinks = [
+    ...document.querySelectorAll('#bf_toolLinks input[data-tool-link]:checked'),
+  ].map((box) => box.value);
+  return {
+    id: editingPostId || undefined,
+    title: $('bf_title').value.trim(),
+    slug: $('bf_slug').value.trim().toLowerCase(),
+    status: $('bf_status').value,
+    excerpt: $('bf_excerpt').value.trim(),
+    content: $('bf_content').value,
+    category: $('bf_category').value.trim(),
+    author: $('bf_author').value.trim(),
+    publishedAt: $('bf_publishedAt').value,
+    updatedAt: $('bf_updatedAt').value,
+    tags: $('bf_tags')
+      .value.split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean),
+    seoTitle: $('bf_seoTitle').value.trim(),
+    description: $('bf_description').value.trim(),
+    keywords: $('bf_keywords').value.trim(),
+    toolLinks,
+    faqs,
+  };
+}
+
+if ($('blogNewBtn')) {
+  $('blogNewBtn').addEventListener('click', () => openBlogEditor(null));
+}
+if ($('blogCancelBtn')) {
+  $('blogCancelBtn').addEventListener('click', closeBlogEditor);
+}
+if ($('blogAddFaq')) {
+  $('blogAddFaq').addEventListener('click', () => {
+    const row = addBlogFaqRow();
+    const input = row && row.querySelector('input');
+    if (input) input.focus();
+  });
+}
+if ($('bf_title')) {
+  $('bf_title').addEventListener('input', () => {
+    if (editingPostId || blogSlugTouched) return;
+    $('bf_slug').value = blogSlugify($('bf_title').value);
+  });
+}
+if ($('bf_slug')) {
+  $('bf_slug').addEventListener('input', () => {
+    blogSlugTouched = true;
+    const input = $('bf_slug');
+    const lowered = input.value.toLowerCase();
+    if (lowered !== input.value) input.value = lowered;
+  });
+}
+if ($('blogForm')) {
+  $('blogForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const saveBtn = $('blogSaveBtn');
+    if (saveBtn.disabled) return;
+    saveBtn.disabled = true;
+    const originalLabel = saveBtn.textContent;
+    saveBtn.textContent = 'Saving…';
+    try {
+      const post = collectBlogForm();
+      const data = await api('/api/admin/posts/save', {
+        method: 'POST',
+        body: JSON.stringify({ post }),
+      });
+      if (data.persisted === false) {
+        notice(
+          'Saved in memory only — the app folder is read-only, so this change is lost on restart.',
+          true
+        );
+      } else {
+        notice(data.post && data.post.status === 'draft' ? 'Draft saved.' : 'Post saved.');
+      }
+      const loaded = await loadBlogPosts();
+      if (loaded) {
+        const saved = data.post
+          ? blogPosts.find((item) => item.id === data.post.id)
+          : null;
+        if (saved) openBlogEditor(saved);
+        else closeBlogEditor();
+      }
+    } catch (error) {
+      if (error.status === 401) showScreen('pin');
+      else notice(error.message || 'Could not save the post.', true);
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = originalLabel;
+    }
+  });
+}
+if ($('blogDeleteBtn')) {
+  $('blogDeleteBtn').addEventListener('click', async () => {
+    if (!editingPostId) return;
+    if (!deleteArmed) {
+      deleteArmed = true;
+      $('blogDeleteBtn').textContent = 'Click again to delete';
+      $('blogDeleteBtn').classList.add('is-armed');
+      deleteTimer = setTimeout(resetBlogDeleteButton, 4000);
+      return;
+    }
+    const id = editingPostId;
+    resetBlogDeleteButton();
+    try {
+      await api('/api/admin/posts/delete', {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      });
+      closeBlogEditor();
+      await loadBlogPosts();
+      notice('Post deleted.');
+    } catch (error) {
+      if (error.status === 401) showScreen('pin');
+      else notice(error.message || 'Could not delete the post.', true);
+    }
+  });
+}
+buildBlogToolChecks();
 
 /* ---------------- Boot ---------------- */
 

@@ -10,7 +10,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=3">
   <link rel="icon" href="/favicon.ico?v=3" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3">
-  <link rel="stylesheet" href="/ui.css?v=1.0.4">
+  <link rel="stylesheet" href="/ui.css?v=1.0.5">
 </head>
 <body>
   <main class="wrap">
@@ -332,8 +332,103 @@
           <button class="btn btn-primary" type="submit">Save settings</button>
         </div>
       </form>
+
+      <section id="blogAdmin" class="card blog-admin" aria-labelledby="blogAdminTitle">
+        <div class="blog-admin-head">
+          <div>
+            <h2 id="blogAdminTitle">Blog posts</h2>
+            <p id="blogAdminNote" class="muted small">Write and publish guides. Drafts stay hidden from visitors until you publish them.</p>
+          </div>
+          <button id="blogNewBtn" class="btn btn-primary" type="button">New post</button>
+        </div>
+
+        <div id="blogAdminList" class="blog-admin-list" aria-live="polite"></div>
+
+        <form id="blogForm" class="blog-form hidden" autocomplete="off">
+          <h3 id="blogFormTitle">New post</h3>
+          <input id="bf_id" type="hidden">
+          <label class="field">
+            <span>Title</span>
+            <input id="bf_title" type="text" maxlength="160" required>
+          </label>
+          <div class="grid2">
+            <label class="field">
+              <span>Slug <small>(URL: /blog/…, lowercase letters, numbers and hyphens)</small></span>
+              <input id="bf_slug" type="text" maxlength="90" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="auto from title">
+            </label>
+            <label class="field">
+              <span>Status</span>
+              <select id="bf_status">
+                <option value="published">Published</option>
+                <option value="draft">Draft</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Excerpt <small>(shown on the blog index and under the article title)</small></span>
+            <textarea id="bf_excerpt" rows="2" maxlength="400"></textarea>
+          </label>
+          <label class="field">
+            <span>Content <small>(Markdown: ## headings, lists, tables, quotes, **bold**, [links](/tiktok) — raw HTML is shown as text)</small></span>
+            <textarea id="bf_content" rows="16" required spellcheck="true"></textarea>
+          </label>
+          <div class="grid2">
+            <label class="field">
+              <span>Category</span>
+              <input id="bf_category" type="text" maxlength="60" placeholder="Guides">
+            </label>
+            <label class="field">
+              <span>Author</span>
+              <input id="bf_author" type="text" maxlength="80" placeholder="FastMediaDL Team">
+            </label>
+            <label class="field">
+              <span>Published date</span>
+              <input id="bf_publishedAt" type="date">
+            </label>
+            <label class="field">
+              <span>Updated date</span>
+              <input id="bf_updatedAt" type="date">
+            </label>
+          </div>
+          <div class="grid2">
+            <label class="field">
+              <span>Tags <small>(comma separated)</small></span>
+              <input id="bf_tags" type="text" placeholder="tiktok, no watermark">
+            </label>
+            <label class="field">
+              <span>SEO title <small>(optional, 60 characters is ideal; “| FastMediaDL” is added automatically)</small></span>
+              <input id="bf_seoTitle" type="text" maxlength="80">
+            </label>
+          </div>
+          <label class="field">
+            <span>Meta description <small>(search result snippet, 160 characters is ideal)</small></span>
+            <textarea id="bf_description" rows="2" maxlength="320"></textarea>
+          </label>
+          <label class="field">
+            <span>SEO keywords <small>(comma separated)</small></span>
+            <textarea id="bf_keywords" rows="2"></textarea>
+          </label>
+          <fieldset class="blog-tools-field">
+            <legend>Tool links <small>(shown in the “Save it with FastMediaDL” box at the end of the post)</small></legend>
+            <div id="bf_toolLinks" class="blog-tools-checks"></div>
+          </fieldset>
+          <div class="blog-faq-editor">
+            <div class="blog-faq-head">
+              <span class="blog-field-label">FAQs <small>(visible on the page and used for FAQ structured data)</small></span>
+              <button id="blogAddFaq" class="btn" type="button">Add FAQ</button>
+            </div>
+            <div id="bf_faqs" class="blog-faq-rows"></div>
+          </div>
+          <div class="blog-form-actions">
+            <button id="blogSaveBtn" class="btn btn-primary" type="submit">Save post</button>
+            <button id="blogDeleteBtn" class="btn btn-danger hidden" type="button">Delete post</button>
+            <a id="blogViewLink" class="btn btn-link hidden" href="/blog" target="_blank" rel="noopener">View post</a>
+            <button id="blogCancelBtn" class="btn btn-ghost" type="button">Close</button>
+          </div>
+        </form>
+      </section>
     </section>
   </main>
-  <script src="/ui.js?v=1.0.6" defer></script>
+  <script src="/ui.js?v=1.0.7" defer></script>
 </body>
 </html>

@@ -216,6 +216,7 @@ HTTP surface.
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `Umarfarooq` / built-in default | Admin panel login after the PIN. Change both in production |
 | `ADMIN_SECRET` | random per boot | HMAC secret for admin session tokens. Set a stable value to keep sessions across restarts |
 | `ADMIN_SETTINGS_PATH` | `admin-settings.json` (app root) | Where panel-saved settings persist. In Docker (read-only filesystem) saves fall back to the tmpfs and are lost on restart unless you mount a volume |
+| `BLOG_DATA_PATH` | `blog-posts.json` (app root) | Where blog posts written in the `/ui` blog editor persist. Until this file exists, the eight starter guides in `blog-seed.json` are served; the first save creates the file and it then replaces the seed. Point it at a writable volume on read-only containers (the bundled compose file uses `/app/data/blog-posts.json`) |
 | `THREADS_API_TIMEOUT_MS` | `12000` | Timeout for the public Threads API (3–30 s) |
 | `YT_DLP_TEMP_DIR` | system temp | Directory for merged video+audio scratch files. They are streamed and deleted immediately |
 | `MERGE_TEMP_MAX_AGE_MS` | `120000` | Age before the periodic sweeper removes a leftover merge temp file (2 minutes by default; 30 s–1 h). Files are also deleted immediately when the client disconnects, all leftovers are cleared at startup, and the temp dir is emptied on shutdown |
@@ -806,9 +807,22 @@ clearing. Changes are saved to
 `admin-settings.json`, applied **immediately** (no restart), and override the
 environment values on later boots. API keys/tokens are shown masked; leave a
 masked field blank to keep the current value, and clear a timeout field to
-restore its environment default. Only `PORT`, `HOST`, `TRUST_PROXY`,
-`ADMIN_SECRET` and `ADMIN_SETTINGS_PATH` stay environment-only (they bind the
-process, sign sessions, or locate the settings file itself).
+restore its environment default. The panel also includes a **Blog posts**
+editor that writes Markdown guides (with FAQ, tool links and SEO fields) to
+`blog-posts.json`, shown at `/blog`.
+
+**Languages:** the public site is also available in Spanish (`/es`), Mandarin
+Chinese (`/zh`, `zh-Hans`), Hindi (`/hi`), Portuguese (`/pt`, `pt-BR`),
+Arabic (`/ar`), French (`/fr`), German (`/de`), Russian (`/ru`) and Indonesian
+(`/id`), switchable from the language menu in the header. English remains the
+default at the original URLs. Every
+localized page has its own canonical URL, `hreflang` alternates and sitemap
+entries; translations live in `locales.json` (the eight starter blog posts are
+fully translated there, while posts created later in `/ui` keep their original
+language on the localized blog routes). Only `PORT`, `HOST`, `TRUST_PROXY`,
+`ADMIN_SECRET`, `ADMIN_SETTINGS_PATH` and `BLOG_DATA_PATH` stay
+environment-only (they bind the process, sign sessions, or locate the data
+files).
 
 **IP management:** blocked IPs are rejected site-wide with 403 (the panel
 itself stays reachable so a mistaken block can be undone from the panel).
@@ -916,9 +930,10 @@ from `KOYEB_*` variables — so a trial needs almost no configuration:
 5. Check the service logs after the first deploy. The health check should pass
    and `/api/health` should return `{"ok":true}`.
 
-Trial caveats: the filesystem is ephemeral — panel-uploaded cookie accounts
-and `admin-settings.json` saved from `/ui` are lost on redeploy (the bundled
-default cookie files in the image always work). For a permanent Koyeb
+Trial caveats: the filesystem is ephemeral — panel-uploaded cookie accounts,
+`admin-settings.json` and blog edits to `blog-posts.json` saved from `/ui` are
+lost on redeploy (the bundled default cookie files and the starter blog posts
+in `blog-seed.json` always work). For a permanent Koyeb
 deployment, keep settings in env vars or attach storage; the VPS installer
 does not apply here.
 
